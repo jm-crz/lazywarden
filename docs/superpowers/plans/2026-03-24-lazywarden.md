@@ -535,14 +535,14 @@ mod tests {
     }
 
     #[test]
-    fn returns_error_when_nothing_available() {
-        // Override PATH to empty so no clipboard tool is found
-        // and no override is given. We test the logic by calling detect
-        // with a None override after temporarily confirming command_exists returns false.
-        // We can't easily override PATH in a unit test, so we test the
-        // Custom path and trust the detection order via integration test.
-        let backend = ClipboardBackend::detect(Some("custom-tool")).unwrap();
-        assert!(matches!(backend, ClipboardBackend::Custom(_)));
+    fn no_override_returns_error_when_path_empty() {
+        // Set PATH to empty so no clipboard tool can be found.
+        // detect(None) should return an Err.
+        std::env::set_var("PATH", "");
+        let result = ClipboardBackend::detect(None);
+        // Restore PATH so other tests aren't affected.
+        std::env::remove_var("PATH");
+        assert!(result.is_err());
     }
 }
 ```
@@ -807,6 +807,7 @@ pub enum Message {
     OpenCreate,
     OpenEdit(String),                    // item id
     EditFieldChanged(usize, String),     // field index, new value
+    EditFieldFocus(usize),               // move cursor to field by index
     ToggleFieldReveal(usize),
     AddCustomField,
     RemoveCustomField(usize),
@@ -1966,14 +1967,12 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
             (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),
             (KeyCode::Tab, _) => {
                 if let Some(form) = &model.edit_form {
-                    let next = form.active_field + 1;
-                    Some(Message::EditFieldChanged(next, String::new())) // advances field focus
+                    Some(Message::EditFieldFocus(form.active_field + 1))
                 } else { None }
             }
             (KeyCode::BackTab, _) => {
                 if let Some(form) = &model.edit_form {
-                    let prev = form.active_field.saturating_sub(1);
-                    Some(Message::EditFieldChanged(prev, String::new()))
+                    Some(Message::EditFieldFocus(form.active_field.saturating_sub(1)))
                 } else { None }
             }
             (KeyCode::Char(c), KeyModifiers::NONE) => {
@@ -2225,6 +2224,11 @@ In the `update()` function in `src/app.rs`, replace the final `_ => {}` with:
                     revealed_fields: std::collections::HashSet::new(),
                 });
                 model.screen = AppScreen::Edit;
+            }
+        }
+        Message::EditFieldFocus(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                form.active_field = idx;
             }
         }
         Message::AddCustomField => {
