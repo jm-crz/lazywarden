@@ -83,7 +83,7 @@ Terminal resize triggers `Message::Resize(width, height)`, updating the model an
 | `edit_item(token, item)` | pipes into `bw edit item <id>` |
 | `delete_item(token, id)` | `bw delete item <id>` |
 
-**Auth flow:** On launch, the app runs `bw status`. If locked or unauthenticated, the unlock screen prompts for the master password. A successful unlock stores the session token in `Model` — in-memory only, never written to disk. The token is passed to every subsequent `bw` call.
+**Auth flow:** On launch, the app runs `bw status`. If locked, the unlock screen prompts for the master password. If no account is configured at all (never logged in), LazyWarden exits immediately with a clear fatal error directing the user to run `bw login` first — it does not attempt to handle account creation or API key login. A successful unlock stores the session token in `Model` — in-memory only, never written to disk. The token is passed to every subsequent `bw` call.
 
 Items are loaded once after unlock and cached in `Model`. `[r]` manually refreshes from `bw`.
 
@@ -101,7 +101,7 @@ Fields by item type:
 
 **Custom Fields** (shown for all item types):
 - Types: Text, Hidden (masked), Boolean (checkbox)
-- Can be added (`[a]`), removed (`[x]`), and reordered
+- Can be added (`[a]`), removed (`[x]`), and reordered (`Alt+↑` / `Alt+↓`)
 - Hidden fields follow the same mask/reveal toggle as passwords
 
 A confirmation dialog is shown before delete (`[d]`). Passwords and hidden custom fields are never shown in plain text by default.
@@ -125,6 +125,7 @@ clear_after = 30
 # Default folder shown on launch ("" = All Items)
 default_folder = ""
 # Inactivity auto-lock in seconds (0 = never)
+# When triggered, the session token is cleared and the unlock screen is shown
 auto_lock = 300
 ```
 
