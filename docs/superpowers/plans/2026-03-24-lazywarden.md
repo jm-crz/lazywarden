@@ -781,7 +781,8 @@ use crate::bw::types::{Folder, VaultItem};
 #[derive(Debug, Clone)]
 pub enum Message {
     // Auth
-    UnlockAttempt(String),               // password entered
+    UnlockAttempt(String),               // password field updated (keypress)
+    UnlockSubmit,                        // Enter pressed — trigger actual bw unlock
     UnlockSuccess(String),               // session token received
     UnlockError(String),                 // unlock failed
 
@@ -955,6 +956,9 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::UnlockAttempt(pw) => {
             model.password_input = pw;
             model.unlock_error = None;
+        }
+        Message::UnlockSubmit => {
+            // Side effect dispatches the actual bw unlock; nothing to do in pure update.
         }
         Message::UnlockSuccess(token) => {
             model.session_token = Some(token);
@@ -1904,10 +1908,7 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 pw.pop();
                 Some(Message::UnlockAttempt(pw))
             }
-            KeyCode::Enter => {
-                let pw = model.password_input.clone();
-                Some(Message::UnlockAttempt(pw)) // side effect handles actual unlock
-            }
+            KeyCode::Enter => Some(Message::UnlockSubmit),
             KeyCode::Esc | KeyCode::Char('q') => Some(Message::Quit),
             _ => None,
         },
@@ -1932,12 +1933,11 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 user.map(Message::CopyUsername)
             }
             (KeyCode::Char('/'), KeyModifiers::NONE) => {
-                // Activate search: clear query and set focus to search
-                // Subsequent char keypresses in Browse mode append to search_query
+                // Activate search: clear query; subsequent chars append to search_query
                 Some(Message::SearchClear)
             }
             // While in Browse mode, any printable char not bound above appends to search
-            (KeyCode::Char(c), KeyModifiers::NONE) if model.search_query.len() > 0 || false => {
+            (KeyCode::Char(c), KeyModifiers::NONE) => {
                 let mut q = model.search_query.clone();
                 q.push(c);
                 Some(Message::SearchQueryChanged(q))
@@ -2008,8 +2008,9 @@ fn dispatch_side_effect(
     clear_after_secs: u64,
 ) {
     match msg {
-        Message::UnlockAttempt(pw) if !pw.is_empty() => {
-            // Only unlock on Enter (non-empty attempt submitted)
+        Message::UnlockSubmit => {
+            let pw = model.password_input.clone();
+            if pw.is_empty() { return; }
             let tx2 = tx.clone();
             tokio::spawn(async move {
                 match client.unlock(&pw).await {
@@ -2091,14 +2092,14 @@ Expected: may have minor type errors — fix each one before proceeding. Common 
 - `EditFormState` needs `Clone` — already derived
 - `async_trait` crate missing — add to Cargo.toml
 
-- [ ] **Step 4: Verify it runs (smoke test)**
+- [ ] **Step 3: Verify it runs (smoke test)**
 
 ```bash
 cargo run
 ```
 Expected: app launches, shows unlock screen, Ctrl+C exits cleanly.
 
-- [ ] **Step 5: Commit**
+- [ ] **Step 4: Commit**
 
 ```bash
 git add src/main.rs
