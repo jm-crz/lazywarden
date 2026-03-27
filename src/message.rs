@@ -1,0 +1,69 @@
+use crate::bw::types::{Folder, VaultItem};
+
+#[derive(Debug, Clone)]
+pub enum Message {
+    // Auth
+    UnlockAttempt(String),               // password field updated (keypress)
+    UnlockSubmit,                        // Enter pressed — trigger actual bw unlock
+    UnlockSuccess(String),               // session token received
+    UnlockError(String),                 // unlock failed
+
+    // Vault data
+    ItemsLoaded(Vec<VaultItem>, Vec<Folder>),
+    LoadError(String),
+
+    // Navigation
+    SelectFolder(Option<String>),        // None = "All Items"
+    SelectItem(Option<String>),          // item id
+    NextItem,
+    PrevItem,
+    NextFolder,
+    PrevFolder,
+    FocusPane(Pane),
+
+    // Search
+    SearchQueryChanged(String),
+    SearchClear,
+
+    // Edit/Create
+    OpenCreate,
+    OpenEdit(String),                    // item id
+    EditFieldChanged(usize, String),     // field index, new value
+    EditFieldFocus(usize),               // move cursor to field by index
+    ToggleFieldReveal(usize),
+    AddCustomField,
+    RemoveCustomField(usize),
+    MoveCustomFieldUp(usize),
+    MoveCustomFieldDown(usize),
+    SaveItem,
+    SaveComplete(VaultItem),
+    SaveError(String),
+    DeleteItem(String),
+    DeleteConfirm(String),
+    DeleteComplete(String),              // deleted item id
+    DeleteError(String),
+    CancelEdit,
+
+    // Clipboard
+    CopyPassword(String),
+    CopyUsername(String),
+    ClipboardError(String),
+    ClearClipboard,
+
+    // UI state
+    ToggleFolderOverlay,                 // Medium layout: show/hide folder overlay
+    Resize(u16, u16),
+    StatusClear,
+
+    // App lifecycle
+    Refresh,                             // reload items from bw
+    AutoLock,
+    Quit,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pane {
+    Folders,
+    Items,
+    Detail,
+}
