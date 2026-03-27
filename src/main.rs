@@ -136,55 +136,67 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
             KeyCode::Esc | KeyCode::Char('q') => Some(Message::Quit),
             _ => None,
         },
-        Browse => match (code, modifiers) {
-            (KeyCode::Char('q'), KeyModifiers::NONE) => Some(Message::Quit),
-            (KeyCode::Char('n'), KeyModifiers::NONE) => Some(Message::OpenCreate),
-            (KeyCode::Char('e'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::OpenEdit),
-            (KeyCode::Char('d'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::DeleteItem),
-            (KeyCode::Char('r'), KeyModifiers::NONE) => Some(Message::Refresh),
-            (KeyCode::Char('c'), KeyModifiers::NONE) => {
-                let pass = model.selected_item_id.as_ref()
-                    .and_then(|id| model.items.iter().find(|i| &i.id == id))
-                    .and_then(|i| i.login.as_ref())
-                    .and_then(|l| l.password.clone());
-                pass.map(Message::CopyPassword)
+        Browse => {
+            // When in search mode, most keys feed the search query
+            if model.searching {
+                return match (code, modifiers) {
+                    (KeyCode::Esc, _) | (KeyCode::Enter, _) => Some(Message::SearchClear),
+                    (KeyCode::Backspace, KeyModifiers::NONE) => {
+                        let mut q = model.search_query.clone();
+                        q.pop();
+                        Some(Message::SearchQueryChanged(q))
+                    }
+                    (KeyCode::Char(c), KeyModifiers::NONE) => {
+                        let mut q = model.search_query.clone();
+                        q.push(c);
+                        Some(Message::SearchQueryChanged(q))
+                    }
+                    _ => None,
+                };
             }
-            (KeyCode::Char('u'), KeyModifiers::NONE) => {
-                let user = model.selected_item_id.as_ref()
-                    .and_then(|id| model.items.iter().find(|i| &i.id == id))
-                    .and_then(|i| i.login.as_ref())
-                    .and_then(|l| l.username.clone());
-                user.map(Message::CopyUsername)
+            match (code, modifiers) {
+                (KeyCode::Char('q'), KeyModifiers::NONE) => Some(Message::Quit),
+                (KeyCode::Char('n'), KeyModifiers::NONE) => Some(Message::OpenCreate),
+                (KeyCode::Char('e'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::OpenEdit),
+                (KeyCode::Char('d'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::DeleteItem),
+                (KeyCode::Char('r'), KeyModifiers::NONE) => Some(Message::Refresh),
+                (KeyCode::Char('v'), KeyModifiers::NONE) => Some(Message::ToggleDetailReveal),
+                (KeyCode::Char('c'), KeyModifiers::NONE) => {
+                    let pass = model.selected_item_id.as_ref()
+                        .and_then(|id| model.items.iter().find(|i| &i.id == id))
+                        .and_then(|i| i.login.as_ref())
+                        .and_then(|l| l.password.clone());
+                    pass.map(Message::CopyPassword)
+                }
+                (KeyCode::Char('u'), KeyModifiers::NONE) => {
+                    let user = model.selected_item_id.as_ref()
+                        .and_then(|id| model.items.iter().find(|i| &i.id == id))
+                        .and_then(|i| i.login.as_ref())
+                        .and_then(|l| l.username.clone());
+                    user.map(Message::CopyUsername)
+                }
+                (KeyCode::Char('/'), KeyModifiers::NONE) => Some(Message::SearchActivate),
+                (KeyCode::Char('f'), KeyModifiers::NONE) => Some(Message::ToggleFolderOverlay),
+                (KeyCode::Up, _) => match model.focused_pane {
+                    Pane::Folders => Some(Message::PrevFolder),
+                    _ => Some(Message::PrevItem),
+                },
+                (KeyCode::Down, _) => match model.focused_pane {
+                    Pane::Folders => Some(Message::NextFolder),
+                    _ => Some(Message::NextItem),
+                },
+                (KeyCode::Tab, _) => Some(Message::FocusPane(next_pane(&model.focused_pane, &model.layout_mode))),
+                (KeyCode::Enter, _) => {
+                    let visible = model.visible_items();
+                    let next_id = if model.selected_item_id.is_none() {
+                        visible.first().map(|i| i.id.clone())
+                    } else { None };
+                    next_id.map(|id| Message::SelectItem(Some(id)))
+                }
+                (KeyCode::Esc, _) => Some(Message::SelectItem(None)),
+                _ => None,
             }
-            (KeyCode::Char('/'), KeyModifiers::NONE) => {
-                // Activate search: clear query; subsequent chars append to search_query
-                Some(Message::SearchClear)
-            }
-            // While in Browse mode, any printable char not bound above appends to search
-            (KeyCode::Char(c), KeyModifiers::NONE) => {
-                let mut q = model.search_query.clone();
-                q.push(c);
-                Some(Message::SearchQueryChanged(q))
-            }
-            (KeyCode::Backspace, KeyModifiers::NONE) if !model.search_query.is_empty() => {
-                let mut q = model.search_query.clone();
-                q.pop();
-                Some(Message::SearchQueryChanged(q))
-            }
-            (KeyCode::Char('f'), KeyModifiers::NONE) => Some(Message::ToggleFolderOverlay),
-            (KeyCode::Up, _) => Some(Message::PrevItem),
-            (KeyCode::Down, _) => Some(Message::NextItem),
-            (KeyCode::Tab, _) => Some(Message::FocusPane(next_pane(&model.focused_pane, &model.layout_mode))),
-            (KeyCode::Enter, _) => {
-                let visible = model.visible_items();
-                let next_id = if model.selected_item_id.is_none() {
-                    visible.first().map(|i| i.id.clone())
-                } else { None };
-                next_id.map(|id| Message::SelectItem(Some(id)))
-            }
-            (KeyCode::Esc, _) => Some(Message::SelectItem(None)),
-            _ => None,
-        },
+        }
         Edit => match (code, modifiers) {
             (KeyCode::Esc, _) => Some(Message::CancelEdit),
             (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),

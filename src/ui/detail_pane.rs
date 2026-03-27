@@ -1,4 +1,5 @@
 use crate::app::Model;
+use crate::message::Pane;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
@@ -8,10 +9,13 @@ use ratatui::{
 };
 
 pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
+    let focused = model.focused_pane == Pane::Detail;
+    let border_color = if focused { Color::Cyan } else { Color::DarkGray };
+
     let block = Block::default()
         .title(" Detail ")
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+        .border_style(Style::default().fg(border_color));
 
     let selected = model.selected_item_id.as_ref()
         .and_then(|id| model.items.iter().find(|i| &i.id == id));
@@ -37,11 +41,16 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
                 Span::raw(username),
             ]));
         }
-        if let Some(_password) = &login.password {
+        if let Some(password) = &login.password {
+            let (pass_display, hint) = if model.detail_reveal_password {
+                (password.as_str(), "  [v] hide  [c] copy")
+            } else {
+                ("••••••••••", "  [v] reveal  [c] copy")
+            };
             lines.push(Line::from(vec![
                 Span::styled("Pass: ", Style::default().fg(Color::DarkGray)),
-                Span::raw("••••••••••"),
-                Span::styled("  [v] reveal  [c] copy", Style::default().fg(Color::DarkGray)),
+                Span::raw(pass_display),
+                Span::styled(hint, Style::default().fg(Color::DarkGray)),
             ]));
         }
         if let Some(uris) = &login.uris {
@@ -82,7 +91,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("[e] edit  [d] delete  [u] copy user", Style::default().fg(Color::DarkGray)),
+        Span::styled("[e] edit  [d] delete  [u] copy user  [c] copy pass", Style::default().fg(Color::DarkGray)),
     ]));
 
     let para = Paragraph::new(lines).block(block);

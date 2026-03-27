@@ -22,8 +22,12 @@ pub enum Message {
     FocusPane(Pane),
 
     // Search
+    SearchActivate,                      // '/' pressed — enter search mode
     SearchQueryChanged(String),
-    SearchClear,
+    SearchClear,                         // Esc in search mode — exit and clear
+
+    // Detail view
+    ToggleDetailReveal,                  // 'v' — show/hide password in detail pane
 
     // Edit/Create
     OpenCreate,

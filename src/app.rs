@@ -42,6 +42,10 @@ pub struct Model {
 
     // Search
     pub search_query: String,
+    pub searching: bool,
+
+    // Detail view
+    pub detail_reveal_password: bool,
 
     // Edit
     pub edit_form: Option<EditFormState>,
@@ -71,6 +75,8 @@ impl Model {
             focused_pane: Pane::Items,
             folder_overlay_open: false,
             search_query: String::new(),
+            searching: false,
+            detail_reveal_password: false,
             edit_form: None,
             layout_mode: LayoutMode::from_width(terminal_width),
             status_message: None,
@@ -128,14 +134,24 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         }
         Message::SelectItem(id) => {
             model.selected_item_id = id;
+            model.detail_reveal_password = false;
+        }
+        Message::SearchActivate => {
+            model.searching = true;
+            model.search_query.clear();
+            model.selected_item_id = None;
         }
         Message::SearchQueryChanged(q) => {
             model.search_query = q;
             model.selected_item_id = None;
         }
         Message::SearchClear => {
+            model.searching = false;
             model.search_query.clear();
             model.selected_item_id = None;
+        }
+        Message::ToggleDetailReveal => {
+            model.detail_reveal_password = !model.detail_reveal_password;
         }
         Message::FocusPane(pane) => {
             model.focused_pane = pane;

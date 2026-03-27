@@ -1,4 +1,5 @@
 use crate::app::Model;
+use crate::message::Pane;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
@@ -18,10 +19,12 @@ pub fn render_folder_pane(frame: &mut Frame, model: &Model, area: Rect) {
     let mut state = ListState::default();
     state.select(Some(selected_index));
 
+    let focused = model.focused_pane == Pane::Folders;
+    let border_color = if focused { Color::Cyan } else { Color::DarkGray };
     let block = Block::default()
         .title(" Folders ")
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+        .border_style(Style::default().fg(border_color));
 
     let list = List::new(items)
         .block(block)

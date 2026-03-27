@@ -1,4 +1,5 @@
 use crate::app::Model;
+use crate::message::Pane;
 use ratatui::{
     layout::Rect,
     style::{Color, Modifier, Style},
@@ -19,16 +20,20 @@ pub fn render_item_list(frame: &mut Frame, model: &Model, area: Rect) {
     let mut state = ListState::default();
     state.select(selected_index);
 
-    let title = if model.search_query.is_empty() {
-        format!(" Items ({}) ", visible.len())
-    } else {
+    let title = if model.searching {
+        format!(" Items ({}) [/{}▌] ", visible.len(), model.search_query)
+    } else if !model.search_query.is_empty() {
         format!(" Items ({}) [/{}] ", visible.len(), model.search_query)
+    } else {
+        format!(" Items ({}) ", visible.len())
     };
 
+    let focused = model.focused_pane == Pane::Items;
+    let border_color = if focused { Color::Cyan } else { Color::DarkGray };
     let block = Block::default()
         .title(title)
         .borders(Borders::ALL)
-        .border_style(Style::default().fg(Color::DarkGray));
+        .border_style(Style::default().fg(border_color));
 
     let list = List::new(items)
         .block(block)
