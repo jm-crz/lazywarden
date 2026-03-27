@@ -4,12 +4,14 @@ mod clipboard;
 mod config;
 mod message;
 mod ui;
+mod ui_config;
 
 use anyhow::Result;
 use app::{update, AppScreen, Model};
 use bw::{BwClient, RealBwClient};
 use clipboard::ClipboardBackend;
 use config::Config;
+use ui_config::UiConfig;
 use crossterm::{
     event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
     execute,
@@ -23,6 +25,7 @@ use tokio::sync::mpsc;
 #[tokio::main]
 async fn main() -> Result<()> {
     let config = Config::load()?;
+    let ui_config = UiConfig::load()?;
     let clipboard = ClipboardBackend::detect(config.clipboard.command.as_deref()).ok();
     let client: Arc<dyn BwClient> = Arc::new(RealBwClient);
 
@@ -46,7 +49,7 @@ async fn main() -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let term_size = terminal.size()?;
 
-    let model = Model::new(config.clone(), clipboard, term_size.width);
+    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width);
 
     let result = run_app(&mut terminal, model, client, config).await;
 
@@ -227,9 +230,9 @@ fn next_pane(current: &Pane, layout: &ui::layout::LayoutMode) -> Pane {
         (Pane::Folders, Wide) => Pane::Items,
         (Pane::Items, Wide) => Pane::Detail,
         (Pane::Detail, Wide) => Pane::Folders,
-        (Pane::Items, _) => Pane::Detail,
-        (Pane::Detail, _) => Pane::Items,
-        _ => Pane::Items,
+        (Pane::Folders, Narrow) => Pane::Items,
+        (Pane::Items, Narrow) => Pane::Detail,
+        (Pane::Detail, Narrow) => Pane::Folders,
     }
 }
 

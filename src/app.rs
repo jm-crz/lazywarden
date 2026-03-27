@@ -3,6 +3,7 @@ use crate::clipboard::ClipboardBackend;
 use crate::config::Config;
 use crate::message::{Message, Pane};
 use crate::ui::layout::LayoutMode;
+use crate::ui_config::UiConfig;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum AppScreen {
@@ -23,6 +24,7 @@ pub struct EditFormState {
 pub struct Model {
     pub screen: AppScreen,
     pub config: Config,
+    pub ui_config: UiConfig,
     pub clipboard: Option<ClipboardBackend>,
 
     // Auth
@@ -60,10 +62,11 @@ pub struct Model {
 }
 
 impl Model {
-    pub fn new(config: Config, clipboard: Option<ClipboardBackend>, terminal_width: u16) -> Self {
+    pub fn new(config: Config, ui_config: UiConfig, clipboard: Option<ClipboardBackend>, terminal_width: u16) -> Self {
         Self {
             screen: AppScreen::Unlock,
             config,
+            ui_config,
             clipboard,
             password_input: String::new(),
             session_token: None,
@@ -330,9 +333,10 @@ pub fn update(mut model: Model, msg: Message) -> Model {
 mod tests {
     use super::*;
     use crate::bw::types::ItemType;
+    use crate::ui_config::UiConfig;
 
     fn default_model() -> Model {
-        Model::new(Config::default(), None, 120)
+        Model::new(Config::default(), UiConfig::default(), None, 120)
     }
 
     #[test]
@@ -407,7 +411,7 @@ mod tests {
         let model = update(model, Message::Resize(60, 24));
         assert_eq!(model.layout_mode, LayoutMode::Narrow);
         let model = update(model, Message::Resize(100, 24));
-        assert_eq!(model.layout_mode, LayoutMode::Medium);
+        assert_eq!(model.layout_mode, LayoutMode::Wide);
         let model = update(model, Message::Resize(200, 24));
         assert_eq!(model.layout_mode, LayoutMode::Wide);
     }
