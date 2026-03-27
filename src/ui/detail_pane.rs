@@ -81,7 +81,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
             ]));
             for field in fields {
                 let value = match field.field_type {
-                    crate::bw::types::CustomFieldType::Hidden => "••••••••",
+                    crate::bw::types::CustomFieldType::Hidden if !model.detail_reveal_password => "••••••••",
                     _ => field.value.as_deref().unwrap_or(""),
                 };
                 lines.push(Line::from(format!("  {}: {}", field.name.as_deref().unwrap_or(""), value)));
