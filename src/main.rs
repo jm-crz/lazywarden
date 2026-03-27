@@ -4,4 +4,301 @@ mod clipboard;
 mod config;
 mod message;
 mod ui;
-fn main() {}
+
+use anyhow::Result;
+use app::{update, AppScreen, Model};
+use bw::{BwClient, RealBwClient};
+use clipboard::ClipboardBackend;
+use config::Config;
+use crossterm::{
+    event::{self, Event, KeyCode, KeyEvent, KeyModifiers},
+    execute,
+    terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
+};
+use message::{Message, Pane};
+use ratatui::{backend::CrosstermBackend, Terminal};
+use std::{io, sync::Arc, time::Duration};
+use tokio::sync::mpsc;
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    let config = Config::load()?;
+    let clipboard = ClipboardBackend::detect(config.clipboard.command.as_deref()).ok();
+    let client: Arc<dyn BwClient> = Arc::new(RealBwClient);
+
+    // Check bw is available
+    if !client.check_available().await {
+        eprintln!("Error: 'bw' (Bitwarden CLI) not found in PATH. Please install it first.");
+        std::process::exit(1);
+    }
+
+    // Check an account is configured
+    if !client.is_configured().await? {
+        eprintln!("Error: No Bitwarden account configured. Run 'bw login' first.");
+        std::process::exit(1);
+    }
+
+    // Set up terminal
+    enable_raw_mode()?;
+    let mut stdout = io::stdout();
+    execute!(stdout, EnterAlternateScreen)?;
+    let backend = CrosstermBackend::new(stdout);
+    let mut terminal = Terminal::new(backend)?;
+    let term_size = terminal.size()?;
+
+    let model = Model::new(config.clone(), clipboard, term_size.width);
+
+    let result = run_app(&mut terminal, model, client, config).await;
+
+    // Restore terminal
+    disable_raw_mode()?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
+    terminal.show_cursor()?;
+
+    result
+}
+
+async fn run_app(
+    terminal: &mut Terminal<CrosstermBackend<io::Stdout>>,
+    mut model: Model,
+    client: Arc<dyn BwClient>,
+    config: Config,
+) -> Result<()> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
+
+    // Auto-lock timer
+    let auto_lock_secs = config.vault.auto_lock;
+    if auto_lock_secs > 0 {
+        let tx2 = tx.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_secs(auto_lock_secs)).await;
+                let _ = tx2.send(Message::AutoLock);
+            }
+        });
+    }
+
+    loop {
+        terminal.draw(|f| ui::view(f, &model))?;
+
+        if model.should_quit {
+            break;
+        }
+
+        // Drain all pending messages first
+        while let Ok(msg) = rx.try_recv() {
+            model = update(model, msg);
+        }
+
+        // Poll for terminal events (10ms timeout so async msgs are responsive)
+        if event::poll(Duration::from_millis(10))? {
+            let evt = event::read()?;
+            if let Some(msg) = map_event(&model, evt) {
+                let msg_clone = msg.clone();
+                model = update(model, msg);
+                dispatch_side_effect(msg_clone, &model, Arc::clone(&client), tx.clone(), config.clipboard.clear_after);
+            }
+        }
+
+        // Drain messages produced by side effects
+        while let Ok(msg) = rx.try_recv() {
+            model = update(model, msg);
+        }
+    }
+
+    Ok(())
+}
+
+/// Map a crossterm Event to a Message.
+fn map_event(model: &Model, event: Event) -> Option<Message> {
+    match event {
+        Event::Resize(w, h) => Some(Message::Resize(w, h)),
+        Event::Key(KeyEvent { code, modifiers, .. }) => map_key(model, code, modifiers),
+        _ => None,
+    }
+}
+
+fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Message> {
+    use AppScreen::*;
+    match model.screen {
+        Unlock => match code {
+            KeyCode::Char(c) if modifiers.is_empty() => {
+                let mut pw = model.password_input.clone();
+                pw.push(c);
+                Some(Message::UnlockAttempt(pw))
+            }
+            KeyCode::Backspace => {
+                let mut pw = model.password_input.clone();
+                pw.pop();
+                Some(Message::UnlockAttempt(pw))
+            }
+            KeyCode::Enter => Some(Message::UnlockSubmit),
+            KeyCode::Esc | KeyCode::Char('q') => Some(Message::Quit),
+            _ => None,
+        },
+        Browse => match (code, modifiers) {
+            (KeyCode::Char('q'), KeyModifiers::NONE) => Some(Message::Quit),
+            (KeyCode::Char('n'), KeyModifiers::NONE) => Some(Message::OpenCreate),
+            (KeyCode::Char('e'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::OpenEdit),
+            (KeyCode::Char('d'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::DeleteItem),
+            (KeyCode::Char('r'), KeyModifiers::NONE) => Some(Message::Refresh),
+            (KeyCode::Char('c'), KeyModifiers::NONE) => {
+                let pass = model.selected_item_id.as_ref()
+                    .and_then(|id| model.items.iter().find(|i| &i.id == id))
+                    .and_then(|i| i.login.as_ref())
+                    .and_then(|l| l.password.clone());
+                pass.map(Message::CopyPassword)
+            }
+            (KeyCode::Char('u'), KeyModifiers::NONE) => {
+                let user = model.selected_item_id.as_ref()
+                    .and_then(|id| model.items.iter().find(|i| &i.id == id))
+                    .and_then(|i| i.login.as_ref())
+                    .and_then(|l| l.username.clone());
+                user.map(Message::CopyUsername)
+            }
+            (KeyCode::Char('/'), KeyModifiers::NONE) => {
+                // Activate search: clear query; subsequent chars append to search_query
+                Some(Message::SearchClear)
+            }
+            // While in Browse mode, any printable char not bound above appends to search
+            (KeyCode::Char(c), KeyModifiers::NONE) => {
+                let mut q = model.search_query.clone();
+                q.push(c);
+                Some(Message::SearchQueryChanged(q))
+            }
+            (KeyCode::Backspace, KeyModifiers::NONE) if !model.search_query.is_empty() => {
+                let mut q = model.search_query.clone();
+                q.pop();
+                Some(Message::SearchQueryChanged(q))
+            }
+            (KeyCode::Char('f'), KeyModifiers::NONE) => Some(Message::ToggleFolderOverlay),
+            (KeyCode::Up, _) => Some(Message::PrevItem),
+            (KeyCode::Down, _) => Some(Message::NextItem),
+            (KeyCode::Tab, _) => Some(Message::FocusPane(next_pane(&model.focused_pane, &model.layout_mode))),
+            (KeyCode::Enter, _) => {
+                let visible = model.visible_items();
+                let next_id = if model.selected_item_id.is_none() {
+                    visible.first().map(|i| i.id.clone())
+                } else { None };
+                next_id.map(|id| Message::SelectItem(Some(id)))
+            }
+            (KeyCode::Esc, _) => Some(Message::SelectItem(None)),
+            _ => None,
+        },
+        Edit => match (code, modifiers) {
+            (KeyCode::Esc, _) => Some(Message::CancelEdit),
+            (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),
+            (KeyCode::Tab, _) => {
+                if let Some(form) = &model.edit_form {
+                    Some(Message::EditFieldFocus(form.active_field + 1))
+                } else { None }
+            }
+            (KeyCode::BackTab, _) => {
+                if let Some(form) = &model.edit_form {
+                    Some(Message::EditFieldFocus(form.active_field.saturating_sub(1)))
+                } else { None }
+            }
+            (KeyCode::Char(c), KeyModifiers::NONE) => {
+                if let Some(form) = &model.edit_form {
+                    Some(Message::EditFieldChanged(form.active_field, c.to_string()))
+                } else { None }
+            }
+            (KeyCode::Char('a'), KeyModifiers::NONE) => Some(Message::AddCustomField),
+            _ => None,
+        },
+    }
+}
+
+fn next_pane(current: &Pane, layout: &ui::layout::LayoutMode) -> Pane {
+    use ui::layout::LayoutMode::*;
+    match (current, layout) {
+        (Pane::Folders, Wide) => Pane::Items,
+        (Pane::Items, Wide) => Pane::Detail,
+        (Pane::Detail, Wide) => Pane::Folders,
+        (Pane::Items, _) => Pane::Detail,
+        (Pane::Detail, _) => Pane::Items,
+        _ => Pane::Items,
+    }
+}
+
+/// Fire-and-forget side effects triggered by a message.
+fn dispatch_side_effect(
+    msg: Message,
+    model: &Model,
+    client: Arc<dyn BwClient>,
+    tx: mpsc::UnboundedSender<Message>,
+    clear_after_secs: u64,
+) {
+    match msg {
+        Message::UnlockSubmit => {
+            let pw = model.password_input.clone();
+            if pw.is_empty() { return; }
+            let tx2 = tx.clone();
+            tokio::spawn(async move {
+                match client.unlock(&pw).await {
+                    Ok(token) => {
+                        let _ = tx2.send(Message::UnlockSuccess(token.clone()));
+                        // Load items after unlock
+                        match tokio::join!(client.list_items(&token), client.list_folders(&token)) {
+                            (Ok(items), Ok(folders)) => { let _ = tx2.send(Message::ItemsLoaded(items, folders)); }
+                            (Err(e), _) | (_, Err(e)) => { let _ = tx2.send(Message::LoadError(e.to_string())); }
+                        }
+                    }
+                    Err(e) => { let _ = tx2.send(Message::UnlockError(e.to_string())); }
+                }
+            });
+        }
+        Message::CopyPassword(pass) | Message::CopyUsername(pass) => {
+            if let Some(clipboard) = model.clipboard.clone() {
+                let tx2 = tx.clone();
+                tokio::spawn(async move {
+                    if let Err(e) = clipboard.copy(&pass) {
+                        let _ = tx2.send(Message::ClipboardError(e.to_string()));
+                    } else if clear_after_secs > 0 {
+                        tokio::time::sleep(Duration::from_secs(clear_after_secs)).await;
+                        let _ = tx2.send(Message::ClearClipboard);
+                    }
+                });
+            }
+        }
+        Message::SaveItem => {
+            if let (Some(form), Some(token)) = (model.edit_form.clone(), model.session_token.clone()) {
+                let tx2 = tx.clone();
+                tokio::spawn(async move {
+                    let result = if form.is_new {
+                        client.create_item(&token, &form.item).await
+                    } else {
+                        client.edit_item(&token, &form.item).await
+                    };
+                    match result {
+                        Ok(item) => { let _ = tx2.send(Message::SaveComplete(item)); }
+                        Err(e) => { let _ = tx2.send(Message::SaveError(e.to_string())); }
+                    }
+                });
+            }
+        }
+        Message::Refresh => {
+            if let Some(token) = model.session_token.clone() {
+                let tx2 = tx.clone();
+                tokio::spawn(async move {
+                    match tokio::join!(client.list_items(&token), client.list_folders(&token)) {
+                        (Ok(items), Ok(folders)) => { let _ = tx2.send(Message::ItemsLoaded(items, folders)); }
+                        (Err(e), _) | (_, Err(e)) => { let _ = tx2.send(Message::LoadError(e.to_string())); }
+                    }
+                });
+            }
+        }
+        Message::DeleteConfirm(id) => {
+            if let Some(token) = model.session_token.clone() {
+                let tx2 = tx.clone();
+                tokio::spawn(async move {
+                    match client.delete_item(&token, &id).await {
+                        Ok(()) => { let _ = tx2.send(Message::DeleteComplete(id)); }
+                        Err(e) => { let _ = tx2.send(Message::DeleteError(e.to_string())); }
+                    }
+                });
+            }
+        }
+        _ => {}
+    }
+}
