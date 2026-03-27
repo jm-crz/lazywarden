@@ -63,7 +63,7 @@ pub fn render_edit_form(frame: &mut Frame, model: &Model, area: Rect) {
             };
             let cursor = if is_active { "▌" } else { "" };
             lines.push(Line::from(vec![
-                Span::styled(format!("{:<12}", &field.name), Style::default().fg(Color::DarkGray)),
+                Span::styled(format!("{:<12}", field.name.as_deref().unwrap_or("")), Style::default().fg(Color::DarkGray)),
                 Span::raw(format!("{}{}", display, cursor)),
                 Span::styled(
                     "  [x] del  [Alt+↑] up  [Alt+↓] down",
@@ -96,7 +96,7 @@ fn form_fields(form: &EditFormState) -> Vec<(String, String, bool)> {
             let login = item.login.as_ref();
             fields.push(("Username:".to_string(), login.and_then(|l| l.username.clone()).unwrap_or_default(), false));
             fields.push(("Password:".to_string(), login.and_then(|l| l.password.clone()).unwrap_or_default(), true));
-            fields.push(("URL:".to_string(), login.and_then(|l| l.uris.as_ref()?.first().map(|u| u.uri.clone())).unwrap_or_default(), false));
+            fields.push(("URL:".to_string(), login.and_then(|l| l.uris.as_ref()?.first().and_then(|u| u.uri.clone())).unwrap_or_default(), false));
             fields.push(("Notes:".to_string(), item.notes.clone().unwrap_or_default(), false));
         }
         ItemType::SecureNote => {

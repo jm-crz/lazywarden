@@ -244,7 +244,7 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             use crate::bw::types::{CustomField, CustomFieldType};
             if let Some(form) = &mut model.edit_form {
                 let fields = form.item.fields.get_or_insert_with(Vec::new);
-                fields.push(CustomField { name: "New Field".into(), value: Some(String::new()), field_type: CustomFieldType::Text });
+                fields.push(CustomField { name: Some("New Field".into()), value: Some(String::new()), field_type: CustomFieldType::Text });
             }
         }
         Message::RemoveCustomField(idx) => {

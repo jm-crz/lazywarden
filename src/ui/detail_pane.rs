@@ -48,7 +48,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
             if let Some(uri) = uris.first() {
                 lines.push(Line::from(vec![
                     Span::styled("URL:  ", Style::default().fg(Color::DarkGray)),
-                    Span::raw(&uri.uri),
+                    Span::raw(uri.uri.as_deref().unwrap_or("")),
                 ]));
             }
         }
@@ -75,7 +75,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
                     crate::bw::types::CustomFieldType::Hidden => "••••••••",
                     _ => field.value.as_deref().unwrap_or(""),
                 };
-                lines.push(Line::from(format!("  {}: {}", field.name, value)));
+                lines.push(Line::from(format!("  {}: {}", field.name.as_deref().unwrap_or(""), value)));
             }
         }
     }

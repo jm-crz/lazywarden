@@ -23,7 +23,7 @@ pub struct LoginData {
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct UriData {
-    pub uri: String,
+    pub uri: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -69,7 +69,7 @@ impl From<ItemType> for u8 {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomField {
-    pub name: String,
+    pub name: Option<String>,
     pub value: Option<String>,
     #[serde(rename = "type")]
     pub field_type: CustomFieldType,
@@ -150,7 +150,7 @@ mod tests {
         let item: VaultItem = serde_json::from_str(json).unwrap();
         let fields = item.fields.unwrap();
         assert_eq!(fields[0].field_type, CustomFieldType::Hidden);
-        assert_eq!(fields[0].name, "api_key");
+        assert_eq!(fields[0].name.as_deref(), Some("api_key"));
     }
 
     #[test]
