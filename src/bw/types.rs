@@ -29,7 +29,7 @@ pub struct UriData {
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Folder {
-    pub id: String,
+    pub id: Option<String>,
     pub name: String,
 }
 

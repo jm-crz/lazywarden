@@ -34,6 +34,6 @@ pub fn render_folder_pane(frame: &mut Frame, model: &Model, area: Rect) {
 fn selected_folder_index(model: &Model) -> usize {
     match &model.selected_folder_id {
         None => 0,
-        Some(id) => model.folders.iter().position(|f| &f.id == id).map(|i| i + 1).unwrap_or(0),
+        Some(id) => model.folders.iter().position(|f| f.id.as_deref() == Some(id.as_str())).map(|i| i + 1).unwrap_or(0),
     }
 }

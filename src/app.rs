@@ -285,23 +285,23 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             // "All Items" is index 0, folders are 1..
             let current_idx = match &model.selected_folder_id {
                 None => 0usize,
-                Some(id) => model.folders.iter().position(|f| &f.id == id).map(|i| i + 1).unwrap_or(0),
+                Some(id) => model.folders.iter().position(|f| f.id.as_deref() == Some(id.as_str())).map(|i| i + 1).unwrap_or(0),
             };
             let next = (current_idx + 1).min(model.folders.len());
-            model.selected_folder_id = if next == 0 { None } else { model.folders.get(next - 1).map(|f| f.id.clone()) };
+            model.selected_folder_id = if next == 0 { None } else { model.folders.get(next - 1).and_then(|f| f.id.clone()) };
             model.selected_item_id = None;
         }
         Message::PrevFolder => {
             let current_idx = match &model.selected_folder_id {
                 None => 0usize,
-                Some(id) => model.folders.iter().position(|f| &f.id == id).map(|i| i + 1).unwrap_or(0),
+                Some(id) => model.folders.iter().position(|f| f.id.as_deref() == Some(id.as_str())).map(|i| i + 1).unwrap_or(0),
             };
             if current_idx == 0 {
                 // already at "All Items"
             } else if current_idx == 1 {
                 model.selected_folder_id = None;
             } else {
-                model.selected_folder_id = model.folders.get(current_idx - 2).map(|f| f.id.clone());
+                model.selected_folder_id = model.folders.get(current_idx - 2).and_then(|f| f.id.clone());
             }
             model.selected_item_id = None;
         }
@@ -342,7 +342,7 @@ mod tests {
     fn items_loaded_populates_model() {
         let model = default_model();
         let items = vec![make_item("1", "GitHub"), make_item("2", "Gmail")];
-        let folders = vec![Folder { id: "f1".into(), name: "Work".into() }];
+        let folders = vec![Folder { id: Some("f1".into()), name: "Work".into() }];
         let model = update(model, Message::ItemsLoaded(items, folders));
         assert_eq!(model.items.len(), 2);
         assert_eq!(model.folders.len(), 1);
@@ -446,8 +446,8 @@ mod tests {
     fn next_folder_advances_selection() {
         let mut model = default_model();
         model.folders = vec![
-            Folder { id: "f1".into(), name: "Work".into() },
-            Folder { id: "f2".into(), name: "Personal".into() },
+            Folder { id: Some("f1".into()), name: "Work".into() },
+            Folder { id: Some("f2".into()), name: "Personal".into() },
         ];
         assert!(model.selected_folder_id.is_none());
         let model = update(model, Message::NextFolder);
@@ -462,7 +462,7 @@ mod tests {
     #[test]
     fn prev_folder_goes_back_to_all_items() {
         let mut model = default_model();
-        model.folders = vec![Folder { id: "f1".into(), name: "Work".into() }];
+        model.folders = vec![Folder { id: Some("f1".into()), name: "Work".into() }];
         model.selected_folder_id = Some("f1".into());
         let model = update(model, Message::PrevFolder);
         assert!(model.selected_folder_id.is_none()); // back to "All Items"

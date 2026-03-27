@@ -43,14 +43,17 @@ impl BwClient for RealBwClient {
 
     async fn list_items(&self, token: &str) -> Result<Vec<VaultItem>> {
         let output = run_bw(&["list", "items", "--session", token]).await?;
-        let items: Vec<VaultItem> = serde_json::from_str(&output)?;
+        let items: Vec<VaultItem> = serde_json::from_str(&output)
+            .map_err(|e| anyhow::anyhow!("items parse error: {e} — snippet: {:?}", &output[e.column().saturating_sub(40)..e.column().min(output.len())]))?;
         Ok(items)
     }
 
     async fn list_folders(&self, token: &str) -> Result<Vec<Folder>> {
         let output = run_bw(&["list", "folders", "--session", token]).await?;
-        let folders: Vec<Folder> = serde_json::from_str(&output)?;
-        Ok(folders)
+        let folders: Vec<Folder> = serde_json::from_str(&output)
+            .map_err(|e| anyhow::anyhow!("folders parse error: {e} — snippet: {:?}", &output[e.column().saturating_sub(40)..e.column().min(output.len())]))?;
+        // Filter out the null-id "No Folder" sentinel — we represent that with selected_folder_id: None
+        Ok(folders.into_iter().filter(|f| f.id.is_some()).collect())
     }
 
     async fn get_item(&self, token: &str, id: &str) -> Result<VaultItem> {
