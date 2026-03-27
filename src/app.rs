@@ -180,6 +180,131 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::Quit => {
             model.should_quit = true;
         }
+        Message::NextItem => {
+            let visible = model.visible_items().into_iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+            if let Some(current_id) = &model.selected_item_id {
+                if let Some(pos) = visible.iter().position(|id| id == current_id) {
+                    if pos + 1 < visible.len() {
+                        model.selected_item_id = Some(visible[pos + 1].clone());
+                    }
+                }
+            } else if !visible.is_empty() {
+                model.selected_item_id = Some(visible[0].clone());
+            }
+        }
+        Message::PrevItem => {
+            let visible = model.visible_items().into_iter().map(|i| i.id.clone()).collect::<Vec<_>>();
+            if let Some(current_id) = &model.selected_item_id {
+                if let Some(pos) = visible.iter().position(|id| id == current_id) {
+                    if pos > 0 {
+                        model.selected_item_id = Some(visible[pos - 1].clone());
+                    }
+                }
+            }
+        }
+        Message::OpenCreate => {
+            use crate::bw::types::ItemType;
+            model.edit_form = Some(EditFormState {
+                item: VaultItem {
+                    id: String::new(),
+                    name: String::new(),
+                    folder_id: model.selected_folder_id.clone(),
+                    item_type: ItemType::Login,
+                    login: Some(crate::bw::types::LoginData {
+                        username: Some(String::new()),
+                        password: Some(String::new()),
+                        uris: Some(vec![]),
+                    }),
+                    notes: None,
+                    fields: Some(vec![]),
+                },
+                is_new: true,
+                active_field: 0,
+                revealed_fields: std::collections::HashSet::new(),
+            });
+            model.screen = AppScreen::Edit;
+        }
+        Message::OpenEdit(id) => {
+            if let Some(item) = model.items.iter().find(|i| i.id == id).cloned() {
+                model.edit_form = Some(EditFormState {
+                    item,
+                    is_new: false,
+                    active_field: 0,
+                    revealed_fields: std::collections::HashSet::new(),
+                });
+                model.screen = AppScreen::Edit;
+            }
+        }
+        Message::EditFieldFocus(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                form.active_field = idx;
+            }
+        }
+        Message::AddCustomField => {
+            use crate::bw::types::{CustomField, CustomFieldType};
+            if let Some(form) = &mut model.edit_form {
+                let fields = form.item.fields.get_or_insert_with(Vec::new);
+                fields.push(CustomField { name: "New Field".into(), value: Some(String::new()), field_type: CustomFieldType::Text });
+            }
+        }
+        Message::RemoveCustomField(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                if let Some(fields) = &mut form.item.fields {
+                    if idx < fields.len() { fields.remove(idx); }
+                }
+            }
+        }
+        Message::MoveCustomFieldUp(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                if let Some(fields) = &mut form.item.fields {
+                    if idx > 0 && idx < fields.len() { fields.swap(idx - 1, idx); }
+                }
+            }
+        }
+        Message::MoveCustomFieldDown(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                if let Some(fields) = &mut form.item.fields {
+                    if idx + 1 < fields.len() { fields.swap(idx, idx + 1); }
+                }
+            }
+        }
+        Message::ToggleFieldReveal(idx) => {
+            if let Some(form) = &mut model.edit_form {
+                if form.revealed_fields.contains(&idx) {
+                    form.revealed_fields.remove(&idx);
+                } else {
+                    form.revealed_fields.insert(idx);
+                }
+            }
+        }
+        Message::ClearClipboard => {
+            // Clipboard is cleared by the side-effect task; this message
+            // just updates the status bar if desired.
+        }
+        Message::NextFolder => {
+            // "All Items" is index 0, folders are 1..
+            let current_idx = match &model.selected_folder_id {
+                None => 0usize,
+                Some(id) => model.folders.iter().position(|f| &f.id == id).map(|i| i + 1).unwrap_or(0),
+            };
+            let next = (current_idx + 1).min(model.folders.len());
+            model.selected_folder_id = if next == 0 { None } else { model.folders.get(next - 1).map(|f| f.id.clone()) };
+            model.selected_item_id = None;
+        }
+        Message::PrevFolder => {
+            let current_idx = match &model.selected_folder_id {
+                None => 0usize,
+                Some(id) => model.folders.iter().position(|f| &f.id == id).map(|i| i + 1).unwrap_or(0),
+            };
+            if current_idx == 0 {
+                // already at "All Items"
+            } else if current_idx == 1 {
+                model.selected_folder_id = None;
+            } else {
+                model.selected_folder_id = model.folders.get(current_idx - 2).map(|f| f.id.clone());
+            }
+            model.selected_item_id = None;
+        }
         _ => {}
     }
     model
@@ -276,5 +401,70 @@ mod tests {
             id: id.into(), name: name.into(), folder_id: None,
             item_type: ItemType::Login, login: None, notes: None, fields: None,
         }
+    }
+
+    #[test]
+    fn next_item_advances_selection() {
+        let mut model = default_model();
+        model.screen = AppScreen::Browse;
+        model.items = vec![make_item("1", "A"), make_item("2", "B"), make_item("3", "C")];
+        model.selected_item_id = Some("1".into());
+        let model = update(model, Message::NextItem);
+        assert_eq!(model.selected_item_id.as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn prev_item_does_not_go_below_zero() {
+        let mut model = default_model();
+        model.screen = AppScreen::Browse;
+        model.items = vec![make_item("1", "A"), make_item("2", "B")];
+        model.selected_item_id = Some("1".into());
+        let model = update(model, Message::PrevItem);
+        assert_eq!(model.selected_item_id.as_deref(), Some("1")); // stays at first
+    }
+
+    #[test]
+    fn open_edit_populates_form() {
+        let mut model = default_model();
+        model.screen = AppScreen::Browse;
+        model.items = vec![make_item("1", "GitHub")];
+        let model = update(model, Message::OpenEdit("1".into()));
+        assert_eq!(model.screen, AppScreen::Edit);
+        assert!(model.edit_form.is_some());
+        assert_eq!(model.edit_form.unwrap().item.name, "GitHub");
+    }
+
+    #[test]
+    fn open_create_starts_blank_form() {
+        let model = default_model();
+        let model = update(model, Message::OpenCreate);
+        assert_eq!(model.screen, AppScreen::Edit);
+        assert!(model.edit_form.as_ref().unwrap().is_new);
+    }
+
+    #[test]
+    fn next_folder_advances_selection() {
+        let mut model = default_model();
+        model.folders = vec![
+            Folder { id: "f1".into(), name: "Work".into() },
+            Folder { id: "f2".into(), name: "Personal".into() },
+        ];
+        assert!(model.selected_folder_id.is_none());
+        let model = update(model, Message::NextFolder);
+        assert_eq!(model.selected_folder_id.as_deref(), Some("f1"));
+        let model = update(model, Message::NextFolder);
+        assert_eq!(model.selected_folder_id.as_deref(), Some("f2"));
+        // At last folder, should not advance further
+        let model = update(model, Message::NextFolder);
+        assert_eq!(model.selected_folder_id.as_deref(), Some("f2"));
+    }
+
+    #[test]
+    fn prev_folder_goes_back_to_all_items() {
+        let mut model = default_model();
+        model.folders = vec![Folder { id: "f1".into(), name: "Work".into() }];
+        model.selected_folder_id = Some("f1".into());
+        let model = update(model, Message::PrevFolder);
+        assert!(model.selected_folder_id.is_none()); // back to "All Items"
     }
 }
