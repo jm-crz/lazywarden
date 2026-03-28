@@ -69,6 +69,10 @@ pub struct Model {
     pub status_message: Option<(String, bool)>, // (message, is_error)
 
     pub should_quit: bool,
+
+    // Bitwarden account info (loaded at startup)
+    pub bw_email: Option<String>,
+    pub bw_server: Option<String>,
 }
 
 impl Model {
@@ -83,8 +87,6 @@ impl Model {
         remembered_email: String,
         remember_me: bool,
     ) -> Self {
-        let _ = bw_email;
-        let _ = bw_server;
         Self {
             screen: AppScreen::Unlock,
             config,
@@ -110,6 +112,8 @@ impl Model {
             layout_mode: LayoutMode::from_width(terminal_width),
             status_message: None,
             should_quit: false,
+            bw_email,
+            bw_server,
         }
     }
 
