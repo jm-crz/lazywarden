@@ -35,9 +35,9 @@ async fn main() -> Result<()> {
         std::process::exit(1);
     }
 
-    // Check bw status to determine unlock mode
-    let is_configured = client.is_configured().await?;
-    let unlock_mode = if !is_configured {
+    // Check an account is configured and load server/email info
+    let bw_status = client.get_status().await?;
+    let unlock_mode = if bw_status.status == "unauthenticated" {
         UnlockMode::Login
     } else {
         UnlockMode::Unlock
@@ -55,7 +55,7 @@ async fn main() -> Result<()> {
 
     let model = Model::new(
         config.clone(), ui_config, clipboard, term_size.width,
-        None, None,
+        bw_status.user_email, bw_status.server_url,
         unlock_mode, remembered_email, remember_me,
     );
 

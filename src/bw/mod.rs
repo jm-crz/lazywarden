@@ -1,5 +1,7 @@
 pub mod types;
 
+pub use types::BwStatusInfo;
+
 use anyhow::{bail, Result};
 use async_trait::async_trait;
 use std::process::Stdio;
@@ -22,6 +24,8 @@ pub trait BwClient: Send + Sync {
     async fn check_available(&self) -> bool;
     /// Returns true if an account is configured (bw status not "unauthenticated").
     async fn is_configured(&self) -> Result<bool>;
+    /// Returns full status info including authenticated status, email, and server URL.
+    async fn get_status(&self) -> Result<BwStatusInfo>;
     async fn login(&self, email: &str, password: &str) -> Result<SessionToken>;
     async fn logout(&self) -> Result<()>;
 }
@@ -94,6 +98,25 @@ impl BwClient for RealBwClient {
         let stdout = String::from_utf8_lossy(&output.stdout);
         // bw status returns JSON like {"status":"locked"} or {"status":"unauthenticated"}
         Ok(!stdout.contains("unauthenticated"))
+    }
+
+    async fn get_status(&self) -> Result<BwStatusInfo> {
+        let output = run_bw(&["status"]).await?;
+        // bw status returns JSON like {"status":"locked","userEmail":"user@example.com","serverUrl":"https://bitwarden.com"}
+        let status_json: serde_json::Value = serde_json::from_str(&output)?;
+
+        let status = status_json.get("status")
+            .and_then(|v| v.as_str())
+            .unwrap_or("unknown")
+            .to_string();
+        let user_email = status_json.get("userEmail")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+        let server_url = status_json.get("serverUrl")
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string());
+
+        Ok(BwStatusInfo { status, user_email, server_url })
     }
 
     async fn login(&self, email: &str, password: &str) -> Result<SessionToken> {
