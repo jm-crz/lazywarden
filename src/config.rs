@@ -8,6 +8,8 @@ pub struct Config {
     pub clipboard: ClipboardConfig,
     #[serde(default)]
     pub vault: VaultConfig,
+    #[serde(default)]
+    pub auth: AuthConfig,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
@@ -41,11 +43,17 @@ impl Default for VaultConfig {
 
 fn default_auto_lock() -> u64 { 300 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Default)]
+pub struct AuthConfig {
+    pub remembered_email: Option<String>,
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
             clipboard: ClipboardConfig::default(),
             vault: VaultConfig::default(),
+            auth: AuthConfig::default(),
         }
     }
 }
@@ -61,6 +69,16 @@ impl Config {
         let content = std::fs::read_to_string(&path)?;
         let config: Config = toml::from_str(&content)?;
         Ok(config)
+    }
+
+    pub fn save(&self) -> Result<()> {
+        let path = config_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let content = toml::to_string_pretty(self)?;
+        std::fs::write(&path, content)?;
+        Ok(())
     }
 }
 
@@ -112,5 +130,22 @@ command = "wl-copy"
         assert_eq!(config.clipboard.command.unwrap(), "wl-copy");
         assert_eq!(config.clipboard.clear_after, 30); // default
         assert_eq!(config.vault.auto_lock, 300);       // default
+    }
+
+    #[test]
+    fn auth_config_serializes_and_deserializes_remembered_email() {
+        let config = Config {
+            auth: AuthConfig { remembered_email: Some("test@example.com".into()) },
+            ..Config::default()
+        };
+        let toml_str = toml::to_string_pretty(&config).unwrap();
+        let reloaded: Config = toml::from_str(&toml_str).unwrap();
+        assert_eq!(reloaded.auth.remembered_email.as_deref(), Some("test@example.com"));
+    }
+
+    #[test]
+    fn auth_config_defaults_to_no_remembered_email() {
+        let config: Config = toml::from_str("").unwrap();
+        assert!(config.auth.remembered_email.is_none());
     }
 }

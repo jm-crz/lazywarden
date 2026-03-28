@@ -24,6 +24,12 @@ pub struct FolderEntry {
     pub is_expanded: bool,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum UnlockMode {
+    Unlock,
+    Login,
+}
+
 #[derive(Debug, Clone)]
 pub struct EditFormState {
     pub item: VaultItem,
@@ -43,6 +49,10 @@ pub struct Model {
     pub password_input: String,
     pub session_token: Option<String>,
     pub unlock_error: Option<String>,
+    pub unlock_mode: UnlockMode,
+    pub email_input: String,
+    pub remember_me: bool,
+    pub unlock_active_field: usize,  // 0 = email, 1 = password (login mode only)
 
     // Vault data (cached after unlock)
     pub items: Vec<VaultItem>,
@@ -89,6 +99,9 @@ impl Model {
         terminal_width: u16,
         bw_email: Option<String>,
         bw_server: Option<String>,
+        unlock_mode: UnlockMode,
+        remembered_email: String,
+        remember_me: bool,
     ) -> Self {
         Self {
             screen: AppScreen::Unlock,
@@ -98,6 +111,10 @@ impl Model {
             password_input: String::new(),
             session_token: None,
             unlock_error: None,
+            unlock_mode,
+            email_input: remembered_email,
+            remember_me,
+            unlock_active_field: 0,
             items: vec![],
             folders: vec![],
             selected_folder_id: None,
@@ -420,6 +437,30 @@ pub fn update(mut model: Model, msg: Message) -> Model {
                 model.expanded_folders.insert(id);
             }
         }
+        Message::LoginEmailChanged(s) => {
+            model.email_input = s;
+            model.unlock_error = None;
+        }
+        Message::ToggleRememberMe => {
+            model.remember_me = !model.remember_me;
+        }
+        Message::LoginSubmit => {
+            // Side effect dispatches bw login; nothing in pure update.
+        }
+        Message::LoginSuccess(token) => {
+            model.session_token = Some(token);
+            model.password_input.clear();
+            model.screen = AppScreen::Browse;
+            model.unlock_error = None;
+            model.unlock_mode = UnlockMode::Unlock;
+        }
+        Message::LoginError(e) => {
+            model.unlock_error = Some(e);
+            model.password_input.clear();
+        }
+        Message::UnlockFocusField(i) => {
+            model.unlock_active_field = i;
+        }
         _ => {}
     }
     model
@@ -432,7 +473,7 @@ mod tests {
     use crate::ui_config::UiConfig;
 
     fn default_model() -> Model {
-        Model::new(Config::default(), UiConfig::default(), None, 120, None, None)
+        Model::new(Config::default(), UiConfig::default(), None, 120, None, None, UnlockMode::Unlock, String::new(), false)
     }
 
     #[test]
@@ -582,5 +623,50 @@ mod tests {
         model.selected_folder_id = Some("f1".into());
         let model = update(model, Message::PrevFolder);
         assert!(model.selected_folder_id.is_none()); // back to "All Items"
+    }
+
+    #[test]
+    fn login_success_transitions_to_browse_and_switches_mode() {
+        let mut model = default_model();
+        model.unlock_mode = UnlockMode::Login;
+        model.email_input = "user@example.com".into();
+        model.password_input = "pass".into();
+        let model = update(model, Message::LoginSuccess("tok456".into()));
+        assert_eq!(model.screen, AppScreen::Browse);
+        assert_eq!(model.session_token.as_deref(), Some("tok456"));
+        assert!(model.password_input.is_empty());
+        assert_eq!(model.unlock_mode, UnlockMode::Unlock);
+    }
+
+    #[test]
+    fn login_error_clears_password_keeps_email() {
+        let mut model = default_model();
+        model.unlock_mode = UnlockMode::Login;
+        model.email_input = "user@example.com".into();
+        model.password_input = "wrong".into();
+        let model = update(model, Message::LoginError("Invalid credentials".into()));
+        assert!(model.password_input.is_empty());
+        assert_eq!(model.email_input, "user@example.com");
+        assert_eq!(model.unlock_error.as_deref(), Some("Invalid credentials"));
+    }
+
+    #[test]
+    fn toggle_remember_me_flips_flag() {
+        let model = default_model();
+        assert!(!model.remember_me);
+        let model = update(model, Message::ToggleRememberMe);
+        assert!(model.remember_me);
+        let model = update(model, Message::ToggleRememberMe);
+        assert!(!model.remember_me);
+    }
+
+    #[test]
+    fn unlock_focus_field_updates_active_field() {
+        let model = default_model();
+        assert_eq!(model.unlock_active_field, 0);
+        let model = update(model, Message::UnlockFocusField(1));
+        assert_eq!(model.unlock_active_field, 1);
+        let model = update(model, Message::UnlockFocusField(0));
+        assert_eq!(model.unlock_active_field, 0);
     }
 }

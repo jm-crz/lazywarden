@@ -7,7 +7,7 @@ mod ui;
 mod ui_config;
 
 use anyhow::Result;
-use app::{update, AppScreen, Model};
+use app::{update, AppScreen, Model, UnlockMode};
 use bw::{BwClient, RealBwClient};
 use clipboard::ClipboardBackend;
 use config::Config;
@@ -37,10 +37,13 @@ async fn main() -> Result<()> {
 
     // Check an account is configured and load server/email info
     let bw_status = client.get_status().await?;
-    if bw_status.status == "unauthenticated" {
-        eprintln!("Error: No Bitwarden account configured. Run 'bw login' first.");
-        std::process::exit(1);
-    }
+    let unlock_mode = if bw_status.status == "unauthenticated" {
+        UnlockMode::Login
+    } else {
+        UnlockMode::Unlock
+    };
+    let remembered_email = config.auth.remembered_email.clone().unwrap_or_default();
+    let remember_me = config.auth.remembered_email.is_some();
 
     // Set up terminal
     enable_raw_mode()?;
@@ -50,9 +53,16 @@ async fn main() -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let term_size = terminal.size()?;
 
-    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width, bw_status.user_email, bw_status.server_url);
+    let model = Model::new(
+        config.clone(), ui_config, clipboard, term_size.width,
+        bw_status.user_email, bw_status.server_url,
+        unlock_mode, remembered_email, remember_me,
+    );
 
-    let result = run_app(&mut terminal, model, client, config).await;
+    let result = run_app(&mut terminal, model, Arc::clone(&client), config).await;
+
+    // Logout on quit so the next launch always starts with a fresh login prompt
+    client.logout().await.ok();
 
     // Restore terminal
     disable_raw_mode()?;
@@ -100,7 +110,7 @@ async fn run_app(
             if let Some(msg) = map_event(&model, evt) {
                 let msg_clone = msg.clone();
                 model = update(model, msg);
-                dispatch_side_effect(msg_clone, &model, Arc::clone(&client), tx.clone(), config.clipboard.clear_after);
+                dispatch_side_effect(msg_clone, &model, Arc::clone(&client), tx.clone(), config.clone());
             }
         }
 
@@ -134,21 +144,51 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
     }
 
     match model.screen {
-        Unlock => match code {
-            KeyCode::Esc => Some(Message::Quit),
-            KeyCode::Enter => Some(Message::UnlockSubmit),
-            KeyCode::Backspace => {
-                let mut pw = model.password_input.clone();
-                pw.pop();
-                Some(Message::UnlockAttempt(pw))
-            }
-            // Accept all printable chars (including capitals via SHIFT) into the password field
-            KeyCode::Char(c) if modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT => {
-                let mut pw = model.password_input.clone();
-                pw.push(c);
-                Some(Message::UnlockAttempt(pw))
-            }
-            _ => None,
+        Unlock => match model.unlock_mode {
+            UnlockMode::Login => match (code, modifiers) {
+                (KeyCode::Esc, _) => Some(Message::Quit),
+                (KeyCode::Enter, _) => Some(Message::LoginSubmit),
+                (KeyCode::Tab, _) => Some(Message::UnlockFocusField((model.unlock_active_field + 1) % 2)),
+                (KeyCode::Char(' '), KeyModifiers::NONE) => Some(Message::ToggleRememberMe),
+                (KeyCode::Backspace, _) => {
+                    if model.unlock_active_field == 0 {
+                        let mut s = model.email_input.clone();
+                        s.pop();
+                        Some(Message::LoginEmailChanged(s))
+                    } else {
+                        let mut pw = model.password_input.clone();
+                        pw.pop();
+                        Some(Message::UnlockAttempt(pw))
+                    }
+                }
+                (KeyCode::Char(c), KeyModifiers::NONE) | (KeyCode::Char(c), KeyModifiers::SHIFT) => {
+                    if model.unlock_active_field == 0 {
+                        let mut s = model.email_input.clone();
+                        s.push(c);
+                        Some(Message::LoginEmailChanged(s))
+                    } else {
+                        let mut pw = model.password_input.clone();
+                        pw.push(c);
+                        Some(Message::UnlockAttempt(pw))
+                    }
+                }
+                _ => None,
+            },
+            UnlockMode::Unlock => match code {
+                KeyCode::Esc => Some(Message::Quit),
+                KeyCode::Enter => Some(Message::UnlockSubmit),
+                KeyCode::Backspace => {
+                    let mut pw = model.password_input.clone();
+                    pw.pop();
+                    Some(Message::UnlockAttempt(pw))
+                }
+                KeyCode::Char(c) if modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT => {
+                    let mut pw = model.password_input.clone();
+                    pw.push(c);
+                    Some(Message::UnlockAttempt(pw))
+                }
+                _ => None,
+            },
         },
         Browse => {
             // When in search mode, most keys feed the search query
@@ -270,7 +310,7 @@ fn dispatch_side_effect(
     model: &Model,
     client: Arc<dyn BwClient>,
     tx: mpsc::UnboundedSender<Message>,
-    clear_after_secs: u64,
+    config: Config,
 ) {
     match msg {
         Message::UnlockSubmit => {
@@ -291,14 +331,40 @@ fn dispatch_side_effect(
                 }
             });
         }
+        Message::LoginSubmit => {
+            let email = model.email_input.clone();
+            let pw = model.password_input.clone();
+            if email.is_empty() || pw.is_empty() { return; }
+            let remember = model.remember_me;
+            let mut cfg = config.clone();
+            let tx2 = tx.clone();
+            tokio::spawn(async move {
+                match client.login(&email, &pw).await {
+                    Ok(token) => {
+                        if remember {
+                            cfg.auth.remembered_email = Some(email.clone());
+                        } else {
+                            cfg.auth.remembered_email = None;
+                        }
+                        cfg.save().ok();
+                        let _ = tx2.send(Message::LoginSuccess(token.clone()));
+                        match tokio::join!(client.list_items(&token), client.list_folders(&token)) {
+                            (Ok(items), Ok(folders)) => { let _ = tx2.send(Message::ItemsLoaded(items, folders)); }
+                            (Err(e), _) | (_, Err(e)) => { let _ = tx2.send(Message::LoadError(e.to_string())); }
+                        }
+                    }
+                    Err(e) => { let _ = tx2.send(Message::LoginError(e.to_string())); }
+                }
+            });
+        }
         Message::CopyPassword(pass) | Message::CopyUsername(pass) => {
             if let Some(clipboard) = model.clipboard.clone() {
                 let tx2 = tx.clone();
                 tokio::spawn(async move {
                     if let Err(e) = clipboard.copy(&pass) {
                         let _ = tx2.send(Message::ClipboardError(e.to_string()));
-                    } else if clear_after_secs > 0 {
-                        tokio::time::sleep(Duration::from_secs(clear_after_secs)).await;
+                    } else if config.clipboard.clear_after > 0 {
+                        tokio::time::sleep(Duration::from_secs(config.clipboard.clear_after)).await;
                         let _ = tx2.send(Message::ClearClipboard);
                     }
                 });

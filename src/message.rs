@@ -8,6 +8,14 @@ pub enum Message {
     UnlockSuccess(String),               // session token received
     UnlockError(String),                 // unlock failed
 
+    // Auth (login mode)
+    LoginEmailChanged(String),            // email field keypress
+    ToggleRememberMe,                    // Space toggles the Remember Me checkbox
+    LoginSubmit,                         // Enter pressed in login mode
+    LoginSuccess(String),                // bw login succeeded — carries session token
+    LoginError(String),                  // bw login failed
+    UnlockFocusField(usize),             // Tab switches between email (0) and password (1)
+
     // Vault data
     ItemsLoaded(Vec<VaultItem>, Vec<Folder>),
     LoadError(String),
