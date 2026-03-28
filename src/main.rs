@@ -35,8 +35,9 @@ async fn main() -> Result<()> {
         std::process::exit(1);
     }
 
-    // Check an account is configured
-    if !client.is_configured().await? {
+    // Check an account is configured and load server/email info
+    let bw_status = client.get_status().await?;
+    if bw_status.status == "unauthenticated" {
         eprintln!("Error: No Bitwarden account configured. Run 'bw login' first.");
         std::process::exit(1);
     }
@@ -49,7 +50,7 @@ async fn main() -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let term_size = terminal.size()?;
 
-    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width);
+    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width, bw_status.user_email, bw_status.server_url);
 
     let result = run_app(&mut terminal, model, client, config).await;
 
@@ -123,33 +124,46 @@ fn map_event(model: &Model, event: Event) -> Option<Message> {
 
 fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Message> {
     use AppScreen::*;
+
+    // Global: Ctrl+K toggles keybindings modal; any key closes it when open
+    if modifiers == KeyModifiers::CONTROL && code == KeyCode::Char('k') {
+        return Some(Message::ToggleKeybindings);
+    }
+    if model.show_keybindings {
+        return Some(Message::ToggleKeybindings); // any key closes the modal
+    }
+
     match model.screen {
         Unlock => match code {
-            KeyCode::Char(c) if modifiers.is_empty() => {
-                let mut pw = model.password_input.clone();
-                pw.push(c);
-                Some(Message::UnlockAttempt(pw))
-            }
+            KeyCode::Esc => Some(Message::Quit),
+            KeyCode::Enter => Some(Message::UnlockSubmit),
             KeyCode::Backspace => {
                 let mut pw = model.password_input.clone();
                 pw.pop();
                 Some(Message::UnlockAttempt(pw))
             }
-            KeyCode::Enter => Some(Message::UnlockSubmit),
-            KeyCode::Esc | KeyCode::Char('q') => Some(Message::Quit),
+            // Accept all printable chars (including capitals via SHIFT) into the password field
+            KeyCode::Char(c) if modifiers == KeyModifiers::NONE || modifiers == KeyModifiers::SHIFT => {
+                let mut pw = model.password_input.clone();
+                pw.push(c);
+                Some(Message::UnlockAttempt(pw))
+            }
             _ => None,
         },
         Browse => {
             // When in search mode, most keys feed the search query
             if model.searching {
                 return match (code, modifiers) {
-                    (KeyCode::Esc, _) | (KeyCode::Enter, _) => Some(Message::SearchClear),
-                    (KeyCode::Backspace, KeyModifiers::NONE) => {
+                    (KeyCode::Esc, _) => Some(Message::SearchClear),
+                    // Enter or Tab: exit search, keep query, focus Items pane
+                    (KeyCode::Enter, _) | (KeyCode::Tab, _) => Some(Message::SearchCommit),
+                    (KeyCode::Backspace, _) => {
                         let mut q = model.search_query.clone();
                         q.pop();
                         Some(Message::SearchQueryChanged(q))
                     }
-                    (KeyCode::Char(c), KeyModifiers::NONE) => {
+                    // Accept uppercase (SHIFT) and lowercase (NONE) characters
+                    (KeyCode::Char(c), KeyModifiers::NONE) | (KeyCode::Char(c), KeyModifiers::SHIFT) => {
                         let mut q = model.search_query.clone();
                         q.push(c);
                         Some(Message::SearchQueryChanged(q))
@@ -190,11 +204,25 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 },
                 (KeyCode::Tab, _) => Some(Message::FocusPane(next_pane(&model.focused_pane, &model.layout_mode))),
                 (KeyCode::Enter, _) => {
-                    let visible = model.visible_items();
-                    let next_id = if model.selected_item_id.is_none() {
-                        visible.first().map(|i| i.id.clone())
-                    } else { None };
-                    next_id.map(|id| Message::SelectItem(Some(id)))
+                    match model.focused_pane {
+                        Pane::Folders => {
+                            // Toggle expansion if the focused folder has children
+                            if let Some(id) = &model.selected_folder_id {
+                                let list = model.visible_folder_list();
+                                if list.iter().any(|e| e.id.as_ref() == Some(id) && e.has_children) {
+                                    return Some(Message::ToggleFolderExpand(id.clone()));
+                                }
+                            }
+                            None
+                        }
+                        _ => {
+                            let visible = model.visible_items();
+                            let next_id = if model.selected_item_id.is_none() {
+                                visible.first().map(|i| i.id.clone())
+                            } else { None };
+                            next_id.map(|id| Message::SelectItem(Some(id)))
+                        }
+                    }
                 }
                 (KeyCode::Esc, _) => Some(Message::SelectItem(None)),
                 _ => None,

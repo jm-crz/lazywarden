@@ -105,6 +105,14 @@ impl From<CustomFieldType> for u8 {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BwStatusInfo {
+    pub status: String,
+    pub server_url: Option<String>,
+    pub user_email: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -17,14 +17,25 @@ pub fn render_folder_pane(frame: &mut Frame, model: &Model, area: Rect) {
     };
     let p = &cfg.padding;
 
-    let mut items: Vec<ListItem> = vec![ListItem::new("All Items")];
-    for folder in &model.folders {
-        items.push(ListItem::new(format!("  {}", folder.name)));
-    }
+    let folder_list = model.visible_folder_list();
 
-    let selected_index = selected_folder_index(model);
+    let items: Vec<ListItem> = folder_list.iter().map(|entry| {
+        let indent = "  ".repeat(entry.depth);
+        let icon = if entry.has_children {
+            if entry.is_expanded { "▾ " } else { "▸ " }
+        } else {
+            ""
+        };
+        // Extra indent for leaf children so they align past the parent's icon
+        let leaf_pad = if !entry.has_children && entry.depth > 0 { "  " } else { "" };
+        let label = format!("{}{}{}{}", indent, icon, leaf_pad, entry.display_name);
+        ListItem::new(label).style(Style::default().fg(cfg.colors.item_name_color()))
+    }).collect();
+
+    let selected_index = folder_list.iter().position(|e| e.id == model.selected_folder_id);
+
     let mut state = ListState::default();
-    state.select(Some(selected_index));
+    state.select(selected_index);
 
     let block = Block::default()
         .title(" Folders ")
@@ -39,19 +50,7 @@ pub fn render_folder_pane(frame: &mut Frame, model: &Model, area: Rect) {
                 .fg(cfg.colors.item_selected_color())
                 .add_modifier(Modifier::BOLD),
         )
-        .highlight_symbol("▶ ");
+        .highlight_symbol("▶");
 
     frame.render_stateful_widget(list, area, &mut state);
-}
-
-fn selected_folder_index(model: &Model) -> usize {
-    match &model.selected_folder_id {
-        None => 0,
-        Some(id) => model
-            .folders
-            .iter()
-            .position(|f| f.id.as_deref() == Some(id.as_str()))
-            .map(|i| i + 1)
-            .unwrap_or(0),
-    }
 }

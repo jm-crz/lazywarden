@@ -31,13 +31,7 @@ pub fn render_item_list(frame: &mut Frame, model: &Model, area: Rect) {
     let mut state = ListState::default();
     state.select(selected_index);
 
-    let title = if model.searching {
-        format!(" Items ({}) [/{}▌] ", visible.len(), model.search_query)
-    } else if !model.search_query.is_empty() {
-        format!(" Items ({}) [/{}] ", visible.len(), model.search_query)
-    } else {
-        format!(" Items ({}) ", visible.len())
-    };
+    let title = format!(" Items ({}) ", visible.len());
 
     let block = Block::default()
         .title(title)

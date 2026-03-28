@@ -14,6 +14,7 @@ pub enum Message {
 
     // Navigation
     SelectFolder(Option<String>),        // None = "All Items"
+    ToggleFolderExpand(String),          // fold/unfold a folder in the tree
     SelectItem(Option<String>),          // item id
     NextItem,
     PrevItem,
@@ -24,7 +25,8 @@ pub enum Message {
     // Search
     SearchActivate,                      // '/' pressed — enter search mode
     SearchQueryChanged(String),
-    SearchClear,                         // Esc in search mode — exit and clear
+    SearchCommit,                        // Enter/Tab in search — exit mode, keep query, focus Items
+    SearchClear,                         // Esc in search mode — exit and clear query
 
     // Detail view
     ToggleDetailReveal,                  // 'v' — show/hide password in detail pane
@@ -63,6 +65,7 @@ pub enum Message {
     Refresh,                             // reload items from bw
     AutoLock,
     Quit,
+    ToggleKeybindings,                   // Ctrl+K — show/hide keybindings modal
 }
 
 #[derive(Debug, Clone, PartialEq)]

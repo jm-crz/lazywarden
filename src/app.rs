@@ -1,4 +1,5 @@
 use crate::bw::types::{Folder, VaultItem};
+use std::collections::HashSet;
 use crate::clipboard::ClipboardBackend;
 use crate::config::Config;
 use crate::message::{Message, Pane};
@@ -10,6 +11,17 @@ pub enum AppScreen {
     Unlock,
     Browse,
     Edit,
+}
+
+/// One visible row in the folder tree panel.
+#[derive(Debug, Clone)]
+pub struct FolderEntry {
+    pub id: Option<String>,       // None = "All Items"
+    pub name: String,             // full Bitwarden name (used for child-prefix matching)
+    pub display_name: String,     // last segment shown in the list
+    pub depth: usize,
+    pub has_children: bool,
+    pub is_expanded: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -41,6 +53,7 @@ pub struct Model {
     pub selected_item_id: Option<String>,
     pub focused_pane: Pane,
     pub folder_overlay_open: bool,
+    pub expanded_folders: HashSet<String>,
 
     // Search
     pub search_query: String,
@@ -58,11 +71,25 @@ pub struct Model {
     // Status bar
     pub status_message: Option<(String, bool)>, // (message, is_error)
 
+    // Keybindings modal
+    pub show_keybindings: bool,
+
+    // Bitwarden account info (loaded at startup)
+    pub bw_email: Option<String>,
+    pub bw_server: Option<String>,
+
     pub should_quit: bool,
 }
 
 impl Model {
-    pub fn new(config: Config, ui_config: UiConfig, clipboard: Option<ClipboardBackend>, terminal_width: u16) -> Self {
+    pub fn new(
+        config: Config,
+        ui_config: UiConfig,
+        clipboard: Option<ClipboardBackend>,
+        terminal_width: u16,
+        bw_email: Option<String>,
+        bw_server: Option<String>,
+    ) -> Self {
         Self {
             screen: AppScreen::Unlock,
             config,
@@ -77,14 +104,33 @@ impl Model {
             selected_item_id: None,
             focused_pane: Pane::Items,
             folder_overlay_open: false,
+            expanded_folders: HashSet::new(),
             search_query: String::new(),
             searching: false,
             detail_reveal_password: false,
             edit_form: None,
             layout_mode: LayoutMode::from_width(terminal_width),
             status_message: None,
+            show_keybindings: false,
+            bw_email,
+            bw_server,
             should_quit: false,
         }
+    }
+
+    /// Build the folder tree for the left panel.
+    /// Index 0 is always "All Items" (id = None).
+    pub fn visible_folder_list(&self) -> Vec<FolderEntry> {
+        let mut result = vec![FolderEntry {
+            id: None,
+            name: String::new(),
+            display_name: "All Items".to_string(),
+            depth: 0,
+            has_children: false,
+            is_expanded: false,
+        }];
+        collect_folder_entries(&self.folders, &self.expanded_folders, None, 0, &mut result);
+        result
     }
 
     /// Filtered items based on current folder and search query.
@@ -103,6 +149,44 @@ impl Model {
             };
             folder_match && search_match
         }).collect()
+    }
+}
+
+/// Recursively collect visible folder tree entries.
+fn collect_folder_entries(
+    folders: &[Folder],
+    expanded: &HashSet<String>,
+    parent_name: Option<&str>,
+    depth: usize,
+    result: &mut Vec<FolderEntry>,
+) {
+    let prefix = parent_name.map(|p| format!("{}/", p));
+
+    for folder in folders {
+        let name = folder.name.as_str();
+        let is_direct_child = match &prefix {
+            None => !name.contains('/'),
+            Some(p) => name.starts_with(p.as_str()) && !name[p.len()..].contains('/'),
+        };
+        if !is_direct_child {
+            continue;
+        }
+
+        let display_name = match &prefix {
+            None => folder.name.clone(),
+            Some(p) => name[p.len()..].to_string(),
+        };
+
+        let child_prefix = format!("{}/", folder.name);
+        let has_children = folders.iter().any(|f| f.name.starts_with(&child_prefix));
+        let id = folder.id.clone();
+        let is_expanded = id.as_ref().map(|i| expanded.contains(i)).unwrap_or(false);
+
+        result.push(FolderEntry { id: id.clone(), name: folder.name.clone(), display_name, depth, has_children, is_expanded });
+
+        if is_expanded {
+            collect_folder_entries(folders, expanded, Some(&folder.name), depth + 1, result);
+        }
     }
 }
 
@@ -147,6 +231,10 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::SearchQueryChanged(q) => {
             model.search_query = q;
             model.selected_item_id = None;
+        }
+        Message::SearchCommit => {
+            model.searching = false;
+            model.focused_pane = Pane::Items;
         }
         Message::SearchClear => {
             model.searching = false;
@@ -198,6 +286,9 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         }
         Message::Quit => {
             model.should_quit = true;
+        }
+        Message::ToggleKeybindings => {
+            model.show_keybindings = !model.show_keybindings;
         }
         Message::NextItem => {
             let visible = model.visible_items().into_iter().map(|i| i.id.clone()).collect::<Vec<_>>();
@@ -301,28 +392,33 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             // just updates the status bar if desired.
         }
         Message::NextFolder => {
-            // "All Items" is index 0, folders are 1..
-            let current_idx = match &model.selected_folder_id {
-                None => 0usize,
-                Some(id) => model.folders.iter().position(|f| f.id.as_deref() == Some(id.as_str())).map(|i| i + 1).unwrap_or(0),
-            };
-            let next = (current_idx + 1).min(model.folders.len());
-            model.selected_folder_id = if next == 0 { None } else { model.folders.get(next - 1).and_then(|f| f.id.clone()) };
+            let list = model.visible_folder_list();
+            let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
+            let next = (cur + 1).min(list.len() - 1);
+            model.selected_folder_id = list[next].id.clone();
             model.selected_item_id = None;
         }
         Message::PrevFolder => {
-            let current_idx = match &model.selected_folder_id {
-                None => 0usize,
-                Some(id) => model.folders.iter().position(|f| f.id.as_deref() == Some(id.as_str())).map(|i| i + 1).unwrap_or(0),
-            };
-            if current_idx == 0 {
-                // already at "All Items"
-            } else if current_idx == 1 {
-                model.selected_folder_id = None;
-            } else {
-                model.selected_folder_id = model.folders.get(current_idx - 2).and_then(|f| f.id.clone());
-            }
+            let list = model.visible_folder_list();
+            let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
+            let prev = cur.saturating_sub(1);
+            model.selected_folder_id = list[prev].id.clone();
             model.selected_item_id = None;
+        }
+        Message::ToggleFolderExpand(id) => {
+            if model.expanded_folders.contains(&id) {
+                model.expanded_folders.remove(&id);
+                // If the selected folder is now hidden, move selection to the collapsed parent
+                let visible = model.visible_folder_list();
+                if let Some(sel_id) = model.selected_folder_id.clone() {
+                    if !visible.iter().any(|e| e.id.as_deref() == Some(sel_id.as_str())) {
+                        model.selected_folder_id = Some(id);
+                        model.selected_item_id = None;
+                    }
+                }
+            } else {
+                model.expanded_folders.insert(id);
+            }
         }
         _ => {}
     }
@@ -336,7 +432,7 @@ mod tests {
     use crate::ui_config::UiConfig;
 
     fn default_model() -> Model {
-        Model::new(Config::default(), UiConfig::default(), None, 120)
+        Model::new(Config::default(), UiConfig::default(), None, 120, None, None)
     }
 
     #[test]

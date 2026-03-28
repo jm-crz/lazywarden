@@ -2,7 +2,9 @@ pub mod folder_pane;
 pub mod detail_pane;
 pub mod edit_form;
 pub mod item_list;
+pub mod keybindings_modal;
 pub mod layout;
+pub mod search_bar;
 pub mod status_bar;
 pub mod unlock;
 
@@ -12,6 +14,8 @@ use folder_pane::render_folder_pane;
 use item_list::render_item_list;
 use detail_pane::render_detail_pane;
 use edit_form::render_edit_form;
+use keybindings_modal::render_keybindings_modal;
+use search_bar::render_search_bar;
 use status_bar::render_status_bar;
 use unlock::render_unlock;
 use ratatui::{
@@ -24,18 +28,22 @@ pub fn view(frame: &mut Frame, model: &Model) {
         AppScreen::Unlock => render_unlock(frame, model),
         AppScreen::Browse | AppScreen::Edit => render_browse(frame, model),
     }
+    if model.show_keybindings {
+        render_keybindings_modal(frame, model);
+    }
 }
 
 fn render_browse(frame: &mut Frame, model: &Model) {
     let area = frame.area();
 
-    // Reserve bottom row for status bar
+    // Reserve bottom: search box (3 lines) then status/warning (1 line)
     let vertical = Layout::default()
         .direction(Direction::Vertical)
-        .constraints([Constraint::Min(1), Constraint::Length(1)])
+        .constraints([Constraint::Min(1), Constraint::Length(3), Constraint::Length(1)])
         .split(area);
 
-    render_status_bar(frame, model, vertical[1]);
+    render_search_bar(frame, model, vertical[1]);
+    render_status_bar(frame, model, vertical[2]);
     let content = vertical[0];
 
     match model.layout_mode {

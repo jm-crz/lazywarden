@@ -4,7 +4,7 @@ use anyhow::{bail, Result};
 use async_trait::async_trait;
 use std::process::Stdio;
 use tokio::process::Command;
-use types::{Folder, VaultItem};
+use types::{BwStatusInfo, Folder, VaultItem};
 
 pub type SessionToken = String;
 
@@ -22,6 +22,8 @@ pub trait BwClient: Send + Sync {
     async fn check_available(&self) -> bool;
     /// Returns true if an account is configured (bw status not "unauthenticated").
     async fn is_configured(&self) -> Result<bool>;
+    /// Returns server URL and user email from bw status.
+    async fn get_status(&self) -> Result<BwStatusInfo>;
 }
 
 pub struct RealBwClient;
@@ -88,10 +90,15 @@ impl BwClient for RealBwClient {
     }
 
     async fn is_configured(&self) -> Result<bool> {
+        let info = self.get_status().await?;
+        Ok(info.status != "unauthenticated")
+    }
+
+    async fn get_status(&self) -> Result<BwStatusInfo> {
         let output = Command::new("bw").arg("status").output().await?;
         let stdout = String::from_utf8_lossy(&output.stdout);
-        // bw status returns JSON like {"status":"locked"} or {"status":"unauthenticated"}
-        Ok(!stdout.contains("unauthenticated"))
+        let info: BwStatusInfo = serde_json::from_str(stdout.trim())?;
+        Ok(info)
     }
 }
 
