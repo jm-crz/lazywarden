@@ -49,7 +49,7 @@ async fn main() -> Result<()> {
     let mut terminal = Terminal::new(backend)?;
     let term_size = terminal.size()?;
 
-    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width);
+    let model = Model::new(config.clone(), ui_config, clipboard, term_size.width, None, None, crate::app::UnlockMode::Unlock, String::new(), false);
 
     let result = run_app(&mut terminal, model, client, config).await;
 
