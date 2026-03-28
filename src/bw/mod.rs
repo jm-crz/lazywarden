@@ -22,6 +22,8 @@ pub trait BwClient: Send + Sync {
     async fn check_available(&self) -> bool;
     /// Returns true if an account is configured (bw status not "unauthenticated").
     async fn is_configured(&self) -> Result<bool>;
+    async fn login(&self, email: &str, password: &str) -> Result<SessionToken>;
+    async fn logout(&self) -> Result<()>;
 }
 
 pub struct RealBwClient;
@@ -92,6 +94,31 @@ impl BwClient for RealBwClient {
         let stdout = String::from_utf8_lossy(&output.stdout);
         // bw status returns JSON like {"status":"locked"} or {"status":"unauthenticated"}
         Ok(!stdout.contains("unauthenticated"))
+    }
+
+    async fn login(&self, email: &str, password: &str) -> Result<SessionToken> {
+        let output = Command::new("bw")
+            .args(["login", email, password, "--raw"])
+            .output()
+            .await?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            bail!("bw login failed: {}", err.trim());
+        }
+        let token = String::from_utf8(output.stdout)?.trim().to_string();
+        Ok(token)
+    }
+
+    async fn logout(&self) -> Result<()> {
+        let output = Command::new("bw")
+            .arg("logout")
+            .output()
+            .await?;
+        if !output.status.success() {
+            let err = String::from_utf8_lossy(&output.stderr);
+            bail!("bw logout failed: {}", err.trim());
+        }
+        Ok(())
     }
 }
 
@@ -165,5 +192,23 @@ mod tests {
 
         let token = mock.unlock("mypassword").await.unwrap();
         assert_eq!(token, "session-token-123");
+    }
+
+    #[tokio::test]
+    async fn mock_login_returns_token() {
+        let mut mock = MockBwClient::new();
+        mock.expect_login()
+            .with(eq("user@example.com"), eq("mypassword"))
+            .returning(|_, _| Ok("session-token-456".into()));
+        let token = mock.login("user@example.com", "mypassword").await.unwrap();
+        assert_eq!(token, "session-token-456");
+    }
+
+    #[tokio::test]
+    async fn mock_logout_succeeds() {
+        let mut mock = MockBwClient::new();
+        mock.expect_logout()
+            .returning(|| Ok(()));
+        mock.logout().await.unwrap();
     }
 }
