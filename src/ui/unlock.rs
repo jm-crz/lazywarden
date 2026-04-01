@@ -26,7 +26,13 @@ pub fn render_unlock(frame: &mut Frame, model: &Model) {
         .split(area);
 
     let server = model.bw_server.as_deref().unwrap_or("https://bitwarden.com");
-    let error_line = model.unlock_error.as_deref().unwrap_or("");
+    let status_line = if let Some(err) = &model.unlock_error {
+        err.as_str()
+    } else if let Some(loading) = &model.loading_message {
+        loading.as_str()
+    } else {
+        ""
+    };
 
     let content = match model.unlock_mode {
         UnlockMode::Unlock => {
@@ -35,7 +41,7 @@ pub fn render_unlock(frame: &mut Frame, model: &Model) {
             let cursor = if model.password_input.is_empty() { "▌" } else { "" };
             format!(
                 "Server:   {}\nUser:     {}\nPassword: {}{}\n\n{}",
-                server, email, masked, cursor, error_line
+                server, email, masked, cursor, status_line
             )
         }
         UnlockMode::Login => {
@@ -45,7 +51,7 @@ pub fn render_unlock(frame: &mut Frame, model: &Model) {
             let remember = if model.remember_me { "[x]" } else { "[ ]" };
             format!(
                 "Server:   {}\nEmail:    {}{}\nPassword: {}{}\n\n{} Remember Me\n\n{}",
-                server, model.email_input, email_cursor, masked, pw_cursor, remember, error_line
+                server, model.email_input, email_cursor, masked, pw_cursor, remember, status_line
             )
         }
     };
