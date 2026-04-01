@@ -404,6 +404,55 @@ pub fn update(mut model: Model, msg: Message) -> Model {
                 }
             }
         }
+        Message::EditFieldChanged(idx, new_val) => {
+            if let Some(form) = &mut model.edit_form {
+                use crate::bw::types::ItemType;
+                match form.item.item_type {
+                    ItemType::Login => {
+                        let standard_count = 5; // Name, Username, Password, URL, Notes
+                        match idx {
+                            0 => form.item.name = new_val,
+                            1 => {
+                                if let Some(l) = form.item.login.as_mut() { l.username = Some(new_val); }
+                            }
+                            2 => {
+                                if let Some(l) = form.item.login.as_mut() { l.password = Some(new_val); }
+                            }
+                            3 => {
+                                if let Some(l) = form.item.login.as_mut() {
+                                    let uris = l.uris.get_or_insert_with(Vec::new);
+                                    if uris.is_empty() {
+                                        uris.push(crate::bw::types::UriData { uri: Some(new_val) });
+                                    } else {
+                                        uris[0].uri = Some(new_val);
+                                    }
+                                }
+                            }
+                            4 => form.item.notes = if new_val.is_empty() { None } else { Some(new_val) },
+                            ci => {
+                                let fi = ci - standard_count;
+                                if let Some(fields) = form.item.fields.as_mut() {
+                                    if fi < fields.len() { fields[fi].value = Some(new_val); }
+                                }
+                            }
+                        }
+                    }
+                    _ => {
+                        let standard_count = 2;
+                        match idx {
+                            0 => form.item.name = new_val,
+                            1 => form.item.notes = if new_val.is_empty() { None } else { Some(new_val) },
+                            ci => {
+                                let fi = ci - standard_count;
+                                if let Some(fields) = form.item.fields.as_mut() {
+                                    if fi < fields.len() { fields[fi].value = Some(new_val); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
         Message::ClearClipboard => {
             // Clipboard is cleared by the side-effect task; this message
             // just updates the status bar if desired.
@@ -668,5 +717,71 @@ mod tests {
         assert_eq!(model.unlock_active_field, 1);
         let model = update(model, Message::UnlockFocusField(0));
         assert_eq!(model.unlock_active_field, 0);
+    }
+
+    #[test]
+    fn edit_field_changed_updates_name() {
+        let mut model = default_model();
+        model.screen = AppScreen::Edit;
+        model.items = vec![make_item("1", "GitHub")];
+        let model = update(model, Message::OpenEdit("1".into()));
+        let model = update(model, Message::EditFieldChanged(0, "GitLab".into()));
+        assert_eq!(model.edit_form.unwrap().item.name, "GitLab");
+    }
+
+    #[test]
+    fn edit_field_changed_updates_username() {
+        let mut model = default_model();
+        model.screen = AppScreen::Edit;
+        model.items = vec![VaultItem {
+            id: "1".into(), name: "Test".into(), folder_id: None,
+            item_type: ItemType::Login,
+            login: Some(crate::bw::types::LoginData {
+                username: Some("old".into()), password: Some("pw".into()), uris: Some(vec![]),
+            }),
+            notes: None, fields: None,
+        }];
+        let model = update(model, Message::OpenEdit("1".into()));
+        let model = update(model, Message::EditFieldChanged(1, "new_user".into()));
+        let form = model.edit_form.unwrap();
+        assert_eq!(form.item.login.unwrap().username, Some("new_user".into()));
+    }
+
+    #[test]
+    fn edit_field_changed_updates_notes_on_login_item() {
+        let mut model = default_model();
+        model.screen = AppScreen::Edit;
+        model.items = vec![VaultItem {
+            id: "1".into(), name: "Test".into(), folder_id: None,
+            item_type: ItemType::Login,
+            login: Some(crate::bw::types::LoginData {
+                username: Some("u".into()), password: Some("p".into()), uris: Some(vec![]),
+            }),
+            notes: None, fields: None,
+        }];
+        let model = update(model, Message::OpenEdit("1".into()));
+        let model = update(model, Message::EditFieldChanged(4, "my notes".into()));
+        assert_eq!(model.edit_form.unwrap().item.notes, Some("my notes".into()));
+    }
+
+    #[test]
+    fn edit_field_changed_updates_custom_field_value() {
+        use crate::bw::types::{CustomField, CustomFieldType};
+        let mut model = default_model();
+        model.screen = AppScreen::Edit;
+        model.items = vec![VaultItem {
+            id: "1".into(), name: "Test".into(), folder_id: None,
+            item_type: ItemType::Login,
+            login: Some(crate::bw::types::LoginData {
+                username: Some("u".into()), password: Some("p".into()), uris: Some(vec![]),
+            }),
+            notes: None,
+            fields: Some(vec![CustomField { name: Some("Token".into()), value: Some("old".into()), field_type: CustomFieldType::Text }]),
+        }];
+        let model = update(model, Message::OpenEdit("1".into()));
+        // index 5 = first custom field on a Login item (0=Name,1=User,2=Pass,3=URL,4=Notes,5=custom[0])
+        let model = update(model, Message::EditFieldChanged(5, "new_token".into()));
+        let form = model.edit_form.unwrap();
+        assert_eq!(form.item.fields.unwrap()[0].value, Some("new_token".into()));
     }
 }
