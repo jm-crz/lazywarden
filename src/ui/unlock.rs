@@ -1,7 +1,8 @@
 use crate::app::{Model, UnlockMode};
 use ratatui::{
     layout::{Alignment, Constraint, Direction, Layout},
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
+    text::{Line, Span},
     widgets::{Block, Borders, Padding, Paragraph},
     Frame,
 };
@@ -34,28 +35,6 @@ pub fn render_unlock(frame: &mut Frame, model: &Model) {
         ""
     };
 
-    let content = match model.unlock_mode {
-        UnlockMode::Unlock => {
-            let email = model.bw_email.as_deref().unwrap_or("—");
-            let masked: String = "•".repeat(model.password_input.len());
-            let cursor = if model.password_input.is_empty() { "▌" } else { "" };
-            format!(
-                "Server:   {}\nUser:     {}\nPassword: {}{}\n\n{}",
-                server, email, masked, cursor, status_line
-            )
-        }
-        UnlockMode::Login => {
-            let email_cursor = if model.unlock_active_field == 0 { "▌" } else { "" };
-            let pw_cursor = if model.unlock_active_field == 1 { "▌" } else { "" };
-            let masked: String = "•".repeat(model.password_input.len());
-            let remember = if model.remember_me { "[x]" } else { "[ ]" };
-            format!(
-                "Server:   {}\nEmail:    {}{}\nPassword: {}{}\n\n{} Remember Me\n\n{}",
-                server, model.email_input, email_cursor, masked, pw_cursor, remember, status_line
-            )
-        }
-    };
-
     let block = Block::default()
         .title(" LazyWarden ")
         .borders(Borders::ALL)
@@ -63,9 +42,47 @@ pub fn render_unlock(frame: &mut Frame, model: &Model) {
         .title_style(Style::default().fg(cfg.colors.title_color()).add_modifier(Modifier::BOLD))
         .padding(Padding::new(p.left, p.right, p.top, p.bottom));
 
-    let para = Paragraph::new(content)
-        .block(block)
-        .alignment(Alignment::Left);
+    let hint_sty = Style::default().fg(Color::DarkGray);
 
-    frame.render_widget(para, chunks[1]);
+    match model.unlock_mode {
+        UnlockMode::Unlock => {
+            let email = model.bw_email.as_deref().unwrap_or("—");
+            let masked: String = "•".repeat(model.password_input.len());
+            let cursor = if model.password_input.is_empty() { "▌" } else { "" };
+            let content = format!(
+                "Server:   {}\nUser:     {}\nPassword: {}{}\n\n{}",
+                server, email, masked, cursor, status_line
+            );
+            let para = Paragraph::new(content)
+                .block(block)
+                .alignment(Alignment::Left);
+            frame.render_widget(para, chunks[1]);
+        }
+        UnlockMode::Login => {
+            let email_cursor = if model.unlock_active_field == 0 { "▌" } else { "" };
+            let pw_cursor = if model.unlock_active_field == 1 { "▌" } else { "" };
+            let masked: String = "•".repeat(model.password_input.len());
+            let (rb, rs) = if model.remember_me {
+                ("[x]", Style::default().fg(cfg.colors.password_color()))
+            } else {
+                ("[ ]", hint_sty)
+            };
+            let lines = vec![
+                Line::from(format!("Server:   {}", server)),
+                Line::from(format!("Email:    {}{}", model.email_input, email_cursor)),
+                Line::from(format!("Password: {}{}", masked, pw_cursor)),
+                Line::from(""),
+                Line::from(vec![
+                    Span::styled(rb.to_string(), rs),
+                    Span::styled(" Remember Me", hint_sty),
+                ]),
+                Line::from(""),
+                Line::from(Span::styled(status_line, Style::default())),
+            ];
+            let para = Paragraph::new(lines)
+                .block(block)
+                .alignment(Alignment::Left);
+            frame.render_widget(para, chunks[1]);
+        }
+    }
 }

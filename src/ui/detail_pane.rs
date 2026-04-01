@@ -2,7 +2,7 @@ use crate::app::Model;
 use crate::message::Pane;
 use ratatui::{
     layout::Rect,
-    style::{Modifier, Style},
+    style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::{Block, Borders, Padding, Paragraph},
     Frame,
@@ -60,7 +60,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
             lines.push(Line::from(vec![
                 Span::styled("Pass: ", Style::default().fg(cfg.colors.label_color())),
                 Span::styled(pass_display, Style::default().fg(cfg.colors.password_color())),
-                Span::styled(hint, Style::default().fg(cfg.colors.label_color())),
+                Span::styled(hint, Style::default().fg(Color::DarkGray)),
             ]));
         }
         if let Some(uris) = &login.uris {
@@ -110,7 +110,7 @@ pub fn render_detail_pane(frame: &mut Frame, model: &Model, area: Rect) {
     lines.push(Line::from(""));
     lines.push(Line::from(vec![Span::styled(
         "[e] edit  [d] delete  [u] copy user  [c] copy pass",
-        Style::default().fg(cfg.colors.label_color()),
+        Style::default().fg(Color::DarkGray),
     )]));
 
     let para = Paragraph::new(lines).block(block);

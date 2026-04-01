@@ -5,6 +5,7 @@ pub mod edit_form;
 pub mod item_list;
 pub mod keybindings_modal;
 pub mod layout;
+pub mod quit_modal;
 pub mod search_bar;
 pub mod status_bar;
 pub mod unlock;

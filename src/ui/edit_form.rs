@@ -72,7 +72,7 @@ pub fn render_edit_form(frame: &mut Frame, model: &Model, area: Rect) {
             ]));
         }
         lines.push(Line::from(vec![
-            Span::styled("[a] Add custom field", Style::default().fg(Color::DarkGray)),
+            Span::styled("[Ctrl+A] Add custom field", Style::default().fg(Color::DarkGray)),
         ]));
     }
 
