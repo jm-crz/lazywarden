@@ -80,6 +80,7 @@ pub struct Model {
 
     // Status bar
     pub status_message: Option<(String, bool)>, // (message, is_error)
+    pub loading_message: Option<String>,
 
     // Keybindings modal
     pub show_keybindings: bool,
@@ -129,6 +130,7 @@ impl Model {
             edit_form: None,
             layout_mode: LayoutMode::from_width(terminal_width),
             status_message: None,
+            loading_message: None,
             show_keybindings: false,
             bw_email,
             bw_server,
@@ -218,20 +220,24 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         }
         Message::UnlockSubmit => {
             // Side effect dispatches the actual bw unlock; nothing to do in pure update.
+            model.loading_message = Some("Unlocking vault…".into());
         }
         Message::UnlockSuccess(token) => {
             model.session_token = Some(token);
             model.password_input.clear();
             model.screen = AppScreen::Browse;
             model.unlock_error = None;
+            model.loading_message = None;
         }
         Message::UnlockError(e) => {
             model.unlock_error = Some(e);
             model.password_input.clear();
+            model.loading_message = None;
         }
         Message::ItemsLoaded(items, folders) => {
             model.items = items;
             model.folders = folders;
+            model.loading_message = None;
         }
         Message::SelectFolder(id) => {
             model.selected_folder_id = id;
@@ -278,6 +284,7 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::LoadError(e) | Message::SaveError(e) | Message::DeleteError(e)
         | Message::ClipboardError(e) => {
             model.status_message = Some((e, true));
+            model.loading_message = None;
         }
         Message::SaveComplete(item) => {
             if let Some(pos) = model.items.iter().position(|i| i.id == item.id) {
@@ -504,6 +511,7 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         }
         Message::LoginSubmit => {
             // Side effect dispatches bw login; nothing in pure update.
+            model.loading_message = Some("Logging in…".into());
         }
         Message::LoginSuccess(token) => {
             model.session_token = Some(token);
@@ -511,13 +519,18 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             model.screen = AppScreen::Browse;
             model.unlock_error = None;
             model.unlock_mode = UnlockMode::Unlock;
+            model.loading_message = None;
         }
         Message::LoginError(e) => {
             model.unlock_error = Some(e);
             model.password_input.clear();
+            model.loading_message = None;
         }
         Message::UnlockFocusField(i) => {
             model.unlock_active_field = i;
+        }
+        Message::Refresh => {
+            model.loading_message = Some("Refreshing…".into());
         }
         _ => {}
     }
@@ -798,6 +811,45 @@ mod tests {
         let model = update(model, Message::DeleteComplete("1".into()));
         assert!(model.confirm_delete.is_none());
         assert!(model.items.is_empty());
+    }
+
+    #[test]
+    fn loading_message_set_on_unlock_submit() {
+        let model = default_model();
+        let model = update(model, Message::UnlockSubmit);
+        assert!(model.loading_message.is_some());
+    }
+
+    #[test]
+    fn loading_message_cleared_on_unlock_success() {
+        let mut model = default_model();
+        model.loading_message = Some("Unlocking vault…".into());
+        let model = update(model, Message::UnlockSuccess("tok".into()));
+        assert!(model.loading_message.is_none());
+    }
+
+    #[test]
+    fn loading_message_cleared_on_unlock_error() {
+        let mut model = default_model();
+        model.loading_message = Some("Unlocking vault…".into());
+        let model = update(model, Message::UnlockError("bad pw".into()));
+        assert!(model.loading_message.is_none());
+    }
+
+    #[test]
+    fn loading_message_set_on_refresh() {
+        let mut model = default_model();
+        model.screen = AppScreen::Browse;
+        let model = update(model, Message::Refresh);
+        assert!(model.loading_message.is_some());
+    }
+
+    #[test]
+    fn loading_message_cleared_on_items_loaded() {
+        let mut model = default_model();
+        model.loading_message = Some("Refreshing…".into());
+        let model = update(model, Message::ItemsLoaded(vec![], vec![]));
+        assert!(model.loading_message.is_none());
     }
 
     #[test]
