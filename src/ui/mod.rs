@@ -1,3 +1,4 @@
+pub mod delete_modal;
 pub mod folder_pane;
 pub mod detail_pane;
 pub mod edit_form;
@@ -10,6 +11,7 @@ pub mod unlock;
 
 use crate::app::{AppScreen, Model};
 use crate::ui::layout::LayoutMode;
+use delete_modal::render_delete_modal;
 use folder_pane::render_folder_pane;
 use item_list::render_item_list;
 use detail_pane::render_detail_pane;
@@ -30,6 +32,9 @@ pub fn view(frame: &mut Frame, model: &Model) {
     }
     if model.show_keybindings {
         render_keybindings_modal(frame, model);
+    }
+    if model.confirm_delete.is_some() {
+        render_delete_modal(frame, model);
     }
 }
 

@@ -143,6 +143,14 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
         return Some(Message::ToggleKeybindings); // any key closes the modal
     }
 
+    // Delete confirmation modal intercepts all keys
+    if let Some(id) = &model.confirm_delete {
+        return match code {
+            KeyCode::Char('y') | KeyCode::Enter => Some(Message::DeleteConfirm(id.clone())),
+            _ => Some(Message::DeleteCancel),
+        };
+    }
+
     match model.screen {
         Unlock => match model.unlock_mode {
             UnlockMode::Login => match (code, modifiers) {
