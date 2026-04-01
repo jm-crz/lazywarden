@@ -89,6 +89,7 @@ pub struct Model {
     pub bw_server: Option<String>,
 
     pub should_quit: bool,
+    pub confirm_delete: Option<String>,    // item id pending delete confirmation
 }
 
 impl Model {
@@ -132,6 +133,7 @@ impl Model {
             bw_email,
             bw_server,
             should_quit: false,
+            confirm_delete: None,
         }
     }
 
@@ -286,9 +288,16 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             model.edit_form = None;
             model.screen = AppScreen::Browse;
         }
+        Message::DeleteItem(id) => {
+            model.confirm_delete = Some(id);
+        }
+        Message::DeleteCancel => {
+            model.confirm_delete = None;
+        }
         Message::DeleteComplete(id) => {
             model.items.retain(|i| i.id != id);
             model.selected_item_id = None;
+            model.confirm_delete = None;
         }
         Message::CancelEdit => {
             model.edit_form = None;
@@ -762,6 +771,33 @@ mod tests {
         let model = update(model, Message::OpenEdit("1".into()));
         let model = update(model, Message::EditFieldChanged(4, "my notes".into()));
         assert_eq!(model.edit_form.unwrap().item.notes, Some("my notes".into()));
+    }
+
+    #[test]
+    fn delete_item_sets_confirm_delete() {
+        let mut model = default_model();
+        model.items = vec![make_item("1", "GitHub")];
+        model.selected_item_id = Some("1".into());
+        let model = update(model, Message::DeleteItem("1".into()));
+        assert_eq!(model.confirm_delete.as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn delete_cancel_clears_confirm_delete() {
+        let mut model = default_model();
+        model.confirm_delete = Some("1".into());
+        let model = update(model, Message::DeleteCancel);
+        assert!(model.confirm_delete.is_none());
+    }
+
+    #[test]
+    fn delete_complete_clears_confirm_delete() {
+        let mut model = default_model();
+        model.items = vec![make_item("1", "GitHub")];
+        model.confirm_delete = Some("1".into());
+        let model = update(model, Message::DeleteComplete("1".into()));
+        assert!(model.confirm_delete.is_none());
+        assert!(model.items.is_empty());
     }
 
     #[test]

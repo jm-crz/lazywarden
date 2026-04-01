@@ -56,6 +56,7 @@ pub enum Message {
     DeleteConfirm(String),
     DeleteComplete(String),              // deleted item id
     DeleteError(String),
+    DeleteCancel,                           // user dismissed delete confirmation
     CancelEdit,
 
     // Clipboard
