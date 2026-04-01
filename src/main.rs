@@ -268,27 +268,70 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 _ => None,
             }
         }
-        Edit => match (code, modifiers) {
-            (KeyCode::Esc, _) => Some(Message::CancelEdit),
-            (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),
-            (KeyCode::Tab, _) => {
-                if let Some(form) = &model.edit_form {
-                    Some(Message::EditFieldFocus(form.active_field + 1))
-                } else { None }
+        Edit => {
+            // Helper: read the current value of the active field from the form
+            let current_field_value = |form: &crate::app::EditFormState| -> String {
+                use crate::bw::types::ItemType;
+                let idx = form.active_field;
+                let item = &form.item;
+                match item.item_type {
+                    ItemType::Login => match idx {
+                        0 => item.name.clone(),
+                        1 => item.login.as_ref().and_then(|l| l.username.clone()).unwrap_or_default(),
+                        2 => item.login.as_ref().and_then(|l| l.password.clone()).unwrap_or_default(),
+                        3 => item.login.as_ref()
+                            .and_then(|l| l.uris.as_ref())
+                            .and_then(|u| u.first())
+                            .and_then(|u| u.uri.clone())
+                            .unwrap_or_default(),
+                        4 => item.notes.clone().unwrap_or_default(),
+                        ci => item.fields.as_ref()
+                            .and_then(|f| f.get(ci - 5))
+                            .and_then(|f| f.value.clone())
+                            .unwrap_or_default(),
+                    },
+                    _ => match idx {
+                        0 => item.name.clone(),
+                        1 => item.notes.clone().unwrap_or_default(),
+                        ci => item.fields.as_ref()
+                            .and_then(|f| f.get(ci - 2))
+                            .and_then(|f| f.value.clone())
+                            .unwrap_or_default(),
+                    },
+                }
+            };
+
+            match (code, modifiers) {
+                (KeyCode::Esc, _) => Some(Message::CancelEdit),
+                (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),
+                (KeyCode::Char('a'), KeyModifiers::CONTROL) => Some(Message::AddCustomField),
+                (KeyCode::Tab, _) => {
+                    if let Some(form) = &model.edit_form {
+                        Some(Message::EditFieldFocus(form.active_field + 1))
+                    } else { None }
+                }
+                (KeyCode::BackTab, _) => {
+                    if let Some(form) = &model.edit_form {
+                        Some(Message::EditFieldFocus(form.active_field.saturating_sub(1)))
+                    } else { None }
+                }
+                (KeyCode::Backspace, _) => {
+                    if let Some(form) = &model.edit_form {
+                        let mut val = current_field_value(form);
+                        val.pop();
+                        Some(Message::EditFieldChanged(form.active_field, val))
+                    } else { None }
+                }
+                (KeyCode::Char(c), KeyModifiers::NONE) | (KeyCode::Char(c), KeyModifiers::SHIFT) => {
+                    if let Some(form) = &model.edit_form {
+                        let mut val = current_field_value(form);
+                        val.push(c);
+                        Some(Message::EditFieldChanged(form.active_field, val))
+                    } else { None }
+                }
+                _ => None,
             }
-            (KeyCode::BackTab, _) => {
-                if let Some(form) = &model.edit_form {
-                    Some(Message::EditFieldFocus(form.active_field.saturating_sub(1)))
-                } else { None }
-            }
-            (KeyCode::Char(c), KeyModifiers::NONE) => {
-                if let Some(form) = &model.edit_form {
-                    Some(Message::EditFieldChanged(form.active_field, c.to_string()))
-                } else { None }
-            }
-            (KeyCode::Char('a'), KeyModifiers::NONE) => Some(Message::AddCustomField),
-            _ => None,
-        },
+        }
     }
 }
 
