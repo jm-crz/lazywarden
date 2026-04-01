@@ -10,7 +10,7 @@ use crate::app::Model;
 pub fn render_keybindings_modal(frame: &mut Frame, model: &Model) {
     let cfg = &model.ui_config;
     let area = frame.area();
-    let modal = centered_rect(52, 28, area);
+    let modal = centered_rect(52, 36, area);
 
     frame.render_widget(Clear, modal);
 
@@ -41,11 +41,18 @@ pub fn render_keybindings_modal(frame: &mut Frame, model: &Model) {
         heading("Vault"),
         row("n",           "New item"),
         row("e",           "Edit selected item"),
-        row("d",           "Delete selected item"),
+        row("d",           "Delete (asks confirmation)"),
         row("r",           "Refresh vault"),
         row("v",           "Reveal / hide password"),
         row("c",           "Copy password"),
         row("u",           "Copy username"),
+        Line::from(""),
+        heading("Edit Form"),
+        row("Tab / S+Tab", "Next / previous field"),
+        row("Backspace",   "Delete last character"),
+        row("Ctrl+S",      "Save item"),
+        row("Ctrl+A",      "Add custom field"),
+        row("Esc",         "Cancel edit"),
         Line::from(""),
         heading("Search"),
         row("/",           "Start search"),
