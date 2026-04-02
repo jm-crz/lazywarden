@@ -18,6 +18,7 @@ use item_list::render_item_list;
 use detail_pane::render_detail_pane;
 use edit_form::render_edit_form;
 use keybindings_modal::render_keybindings_modal;
+use quit_modal::render_quit_modal;
 use search_bar::render_search_bar;
 use status_bar::render_status_bar;
 use unlock::render_unlock;
@@ -33,6 +34,9 @@ pub fn view(frame: &mut Frame, model: &Model) {
     }
     if model.show_keybindings {
         render_keybindings_modal(frame, model);
+    }
+    if model.confirm_quit {
+        render_quit_modal(frame, model);
     }
     if model.confirm_delete.is_some() {
         render_delete_modal(frame, model);

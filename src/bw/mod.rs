@@ -26,8 +26,9 @@ pub trait BwClient: Send + Sync {
     async fn is_configured(&self) -> Result<bool>;
     /// Returns server URL and user email from bw status.
     async fn get_status(&self) -> Result<BwStatusInfo>;
-    async fn login(&self, email: &str, password: &str) -> Result<SessionToken>;
+    async fn login(&self, server: &str, email: &str, password: &str) -> Result<SessionToken>;
     async fn logout(&self) -> Result<()>;
+    async fn sync(&self, token: &str) -> Result<()>;
 }
 
 pub struct RealBwClient;
@@ -41,7 +42,7 @@ impl BwClient for RealBwClient {
             .await?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
-            bail!("bw unlock failed: {}", err.trim());
+            bail!("bw unlock failed: {}", clean_bw_error(&err));
         }
         let token = String::from_utf8(output.stdout)?.trim().to_string();
         Ok(token)
@@ -105,14 +106,23 @@ impl BwClient for RealBwClient {
         Ok(info)
     }
 
-    async fn login(&self, email: &str, password: &str) -> Result<SessionToken> {
+    async fn login(&self, server: &str, email: &str, password: &str) -> Result<SessionToken> {
+        // bw login doesn't accept --server; must configure it separately first
+        let cfg = Command::new("bw")
+            .args(["config", "server", server])
+            .output()
+            .await?;
+        if !cfg.status.success() {
+            let err = String::from_utf8_lossy(&cfg.stderr);
+            bail!("bw config server failed: {}", clean_bw_error(&err));
+        }
         let output = Command::new("bw")
             .args(["login", email, password, "--raw"])
             .output()
             .await?;
         if !output.status.success() {
             let err = String::from_utf8_lossy(&output.stderr);
-            bail!("bw login failed: {}", err.trim());
+            bail!("bw login failed: {}", clean_bw_error(&err));
         }
         let token = String::from_utf8(output.stdout)?.trim().to_string();
         Ok(token)
@@ -129,6 +139,11 @@ impl BwClient for RealBwClient {
         }
         Ok(())
     }
+
+    async fn sync(&self, token: &str) -> Result<()> {
+        run_bw(&["sync", "--session", token]).await?;
+        Ok(())
+    }
 }
 
 async fn run_bw(args: &[&str]) -> Result<String> {
@@ -143,6 +158,15 @@ async fn run_bw(args: &[&str]) -> Result<String> {
         bail!("bw error: {}", err.trim());
     }
     Ok(String::from_utf8(output.stdout)?.trim().to_string())
+}
+
+/// Strip Node.js deprecation warnings from bw stderr so the real error is visible.
+fn clean_bw_error(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines()
+        .filter(|l| !l.starts_with("(node:") && !l.trim_start().starts_with("(Use `node"))
+        .collect();
+    let msg = lines.join(" ").trim().to_string();
+    if msg.is_empty() { stderr.trim().to_string() } else { msg }
 }
 
 /// Run bw with JSON piped to stdin (used for create/edit).
@@ -207,9 +231,9 @@ mod tests {
     async fn mock_login_returns_token() {
         let mut mock = MockBwClient::new();
         mock.expect_login()
-            .with(eq("user@example.com"), eq("mypassword"))
-            .returning(|_, _| Ok("session-token-456".into()));
-        let token = mock.login("user@example.com", "mypassword").await.unwrap();
+            .with(eq("https://bitwarden.com"), eq("user@example.com"), eq("mypassword"))
+            .returning(|_, _, _| Ok("session-token-456".into()));
+        let token = mock.login("https://bitwarden.com", "user@example.com", "mypassword").await.unwrap();
         assert_eq!(token, "session-token-456");
     }
 

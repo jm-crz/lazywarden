@@ -50,7 +50,7 @@ pub fn render_folder_pane(frame: &mut Frame, model: &Model, area: Rect) {
                 .fg(cfg.colors.item_selected_color())
                 .add_modifier(Modifier::BOLD),
         )
-        .highlight_symbol("▶");
+        .highlight_symbol("▶ ");
 
     frame.render_stateful_widget(list, area, &mut state);
 }

@@ -31,11 +31,15 @@ impl ClipboardBackend {
             ClipboardBackend::Xsel => Command::new("xsel").args(["--clipboard", "--input"]).stdin(std::process::Stdio::piped()).spawn()?,
             ClipboardBackend::Custom(cmd) => {
                 let parts: Vec<&str> = cmd.split_whitespace().collect();
+                if parts.is_empty() {
+                    bail!("clipboard.command is empty");
+                }
                 Command::new(parts[0]).args(&parts[1..]).stdin(std::process::Stdio::piped()).spawn()?
             }
         };
         use std::io::Write;
-        child.stdin.as_mut().unwrap().write_all(text.as_bytes())?;
+        let stdin = child.stdin.as_mut().ok_or_else(|| anyhow::anyhow!("failed to open clipboard stdin"))?;
+        stdin.write_all(text.as_bytes())?;
         child.wait()?;
         Ok(())
     }

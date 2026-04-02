@@ -50,9 +50,10 @@ pub struct Model {
     pub session_token: Option<String>,
     pub unlock_error: Option<String>,
     pub unlock_mode: UnlockMode,
+    pub server_input: String,        // editable server URL (login mode)
     pub email_input: String,
     pub remember_me: bool,
-    pub unlock_active_field: usize,  // 0 = email, 1 = password (login mode only)
+    pub unlock_active_field: usize,  // 0=server, 1=email, 2=password, 3=remember_me (login mode)
 
     // Vault data (cached after unlock)
     pub items: Vec<VaultItem>,
@@ -71,6 +72,7 @@ pub struct Model {
 
     // Detail view
     pub detail_reveal_password: bool,
+    pub detail_scroll: u16,
 
     // Edit
     pub edit_form: Option<EditFormState>,
@@ -89,6 +91,7 @@ pub struct Model {
     pub bw_email: Option<String>,
     pub bw_server: Option<String>,
 
+    pub confirm_quit: bool,
     pub should_quit: bool,
     pub confirm_delete: Option<String>,    // item id pending delete confirmation
 }
@@ -105,6 +108,7 @@ impl Model {
         remembered_email: String,
         remember_me: bool,
     ) -> Self {
+        let server_input = bw_server.as_deref().unwrap_or("https://bitwarden.com").to_string();
         Self {
             screen: AppScreen::Unlock,
             config,
@@ -114,6 +118,7 @@ impl Model {
             session_token: None,
             unlock_error: None,
             unlock_mode,
+            server_input,
             email_input: remembered_email,
             remember_me,
             unlock_active_field: 0,
@@ -127,6 +132,7 @@ impl Model {
             search_query: String::new(),
             searching: false,
             detail_reveal_password: false,
+            detail_scroll: 0,
             edit_form: None,
             layout_mode: LayoutMode::from_width(terminal_width),
             status_message: None,
@@ -134,13 +140,15 @@ impl Model {
             show_keybindings: false,
             bw_email,
             bw_server,
+            confirm_quit: false,
             should_quit: false,
             confirm_delete: None,
         }
     }
 
-    /// Build the folder tree for the left panel.
+    /// Build the folder list for the left panel.
     /// Index 0 is always "All Items" (id = None).
+    /// While search is active, returns a flat list filtered to folders matching the query.
     pub fn visible_folder_list(&self) -> Vec<FolderEntry> {
         let mut result = vec![FolderEntry {
             id: None,
@@ -150,7 +158,25 @@ impl Model {
             has_children: false,
             is_expanded: false,
         }];
-        collect_folder_entries(&self.folders, &self.expanded_folders, None, 0, &mut result);
+
+        if !self.search_query.is_empty() {
+            let q = self.search_query.to_lowercase();
+            for folder in &self.folders {
+                if folder.name.to_lowercase().contains(&q) {
+                    result.push(FolderEntry {
+                        id: folder.id.clone(),
+                        name: folder.name.clone(),
+                        display_name: folder.name.clone(), // full name — no tree nesting in search
+                        depth: 0,
+                        has_children: false,
+                        is_expanded: false,
+                    });
+                }
+            }
+        } else {
+            collect_folder_entries(&self.folders, &self.expanded_folders, None, 0, &mut result);
+        }
+
         result
     }
 
@@ -162,11 +188,17 @@ impl Model {
                 None => true,
                 Some(id) => item.folder_id.as_deref() == Some(id.as_str()),
             };
-            // Search filter
+            // Search filter — matches item name or the folder it belongs to
             let search_match = if self.search_query.is_empty() {
                 true
             } else {
-                item.name.to_lowercase().contains(&self.search_query.to_lowercase())
+                let q = self.search_query.to_lowercase();
+                let name_hit = item.name.to_lowercase().contains(&q);
+                let folder_hit = item.folder_id.as_ref()
+                    .and_then(|fid| self.folders.iter().find(|f| f.id.as_deref() == Some(fid)))
+                    .map(|f| f.name.to_lowercase().contains(&q))
+                    .unwrap_or(false);
+                name_hit || folder_hit
             };
             folder_match && search_match
         }).collect()
@@ -247,6 +279,7 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::SelectItem(id) => {
             model.selected_item_id = id;
             model.detail_reveal_password = false;
+            model.detail_scroll = 0;
         }
         Message::SearchActivate => {
             model.searching = true;
@@ -256,18 +289,30 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         Message::SearchQueryChanged(q) => {
             model.search_query = q;
             model.selected_item_id = None;
+            // Auto-select the first folder from the filtered list (skipping "All Items")
+            if !model.search_query.is_empty() {
+                let first = model.visible_folder_list().into_iter().find(|e| e.id.is_some());
+                model.selected_folder_id = first.and_then(|e| e.id);
+            }
         }
         Message::SearchCommit => {
             model.searching = false;
-            model.focused_pane = Pane::Items;
+            model.focused_pane = Pane::Folders;
         }
         Message::SearchClear => {
             model.searching = false;
             model.search_query.clear();
             model.selected_item_id = None;
+            model.selected_folder_id = None; // restore "All Items"
         }
         Message::ToggleDetailReveal => {
             model.detail_reveal_password = !model.detail_reveal_password;
+        }
+        Message::DetailScrollDown => {
+            model.detail_scroll = model.detail_scroll.saturating_add(1);
+        }
+        Message::DetailScrollUp => {
+            model.detail_scroll = model.detail_scroll.saturating_sub(1);
         }
         Message::FocusPane(pane) => {
             model.focused_pane = pane;
@@ -316,6 +361,15 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             model.folders.clear();
             model.screen = AppScreen::Unlock;
             model.status_message = Some(("Vault locked due to inactivity.".into(), false));
+        }
+        Message::QuitRequest => {
+            model.confirm_quit = true;
+        }
+        Message::QuitConfirm => {
+            model.should_quit = true;
+        }
+        Message::QuitCancel => {
+            model.confirm_quit = false;
         }
         Message::Quit => {
             model.should_quit = true;
@@ -475,17 +529,21 @@ pub fn update(mut model: Model, msg: Message) -> Model {
         }
         Message::NextFolder => {
             let list = model.visible_folder_list();
-            let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
-            let next = (cur + 1).min(list.len() - 1);
-            model.selected_folder_id = list[next].id.clone();
-            model.selected_item_id = None;
+            if !list.is_empty() {
+                let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
+                let next = (cur + 1).min(list.len().saturating_sub(1));
+                model.selected_folder_id = list[next].id.clone();
+                model.selected_item_id = None;
+            }
         }
         Message::PrevFolder => {
             let list = model.visible_folder_list();
-            let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
-            let prev = cur.saturating_sub(1);
-            model.selected_folder_id = list[prev].id.clone();
-            model.selected_item_id = None;
+            if !list.is_empty() {
+                let cur = list.iter().position(|e| e.id == model.selected_folder_id).unwrap_or(0);
+                let prev = cur.saturating_sub(1);
+                model.selected_folder_id = list[prev].id.clone();
+                model.selected_item_id = None;
+            }
         }
         Message::ToggleFolderExpand(id) => {
             if model.expanded_folders.contains(&id) {
@@ -501,6 +559,10 @@ pub fn update(mut model: Model, msg: Message) -> Model {
             } else {
                 model.expanded_folders.insert(id);
             }
+        }
+        Message::LoginServerChanged(s) => {
+            model.server_input = s;
+            model.unlock_error = None;
         }
         Message::LoginEmailChanged(s) => {
             model.email_input = s;

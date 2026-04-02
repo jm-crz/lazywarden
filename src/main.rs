@@ -80,17 +80,8 @@ async fn run_app(
 ) -> Result<()> {
     let (tx, mut rx) = mpsc::unbounded_channel::<Message>();
 
-    // Auto-lock timer
     let auto_lock_secs = config.vault.auto_lock;
-    if auto_lock_secs > 0 {
-        let tx2 = tx.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(auto_lock_secs)).await;
-                let _ = tx2.send(Message::AutoLock);
-            }
-        });
-    }
+    let mut last_activity = std::time::Instant::now();
 
     loop {
         terminal.draw(|f| ui::view(f, &model))?;
@@ -107,11 +98,24 @@ async fn run_app(
         // Poll for terminal events (10ms timeout so async msgs are responsive)
         if event::poll(Duration::from_millis(10))? {
             let evt = event::read()?;
+            // Reset idle timer on any key press
+            if matches!(evt, Event::Key(_)) {
+                last_activity = std::time::Instant::now();
+            }
             if let Some(msg) = map_event(&model, evt) {
                 let msg_clone = msg.clone();
                 model = update(model, msg);
                 dispatch_side_effect(msg_clone, &model, Arc::clone(&client), tx.clone(), config.clone());
             }
+        }
+
+        // Auto-lock on idle: only fires when the vault is unlocked and user has been idle
+        if auto_lock_secs > 0
+            && model.session_token.is_some()
+            && last_activity.elapsed().as_secs() >= auto_lock_secs
+        {
+            model = update(model, Message::AutoLock);
+            last_activity = std::time::Instant::now(); // reset so it doesn't re-fire immediately
         }
 
         // Drain messages produced by side effects
@@ -135,6 +139,21 @@ fn map_event(model: &Model, event: Event) -> Option<Message> {
 fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Message> {
     use AppScreen::*;
 
+    // Quit confirmation modal intercepts everything
+    if model.confirm_quit {
+        return match code {
+            KeyCode::Char('y') | KeyCode::Enter => Some(Message::QuitConfirm),
+            _ => Some(Message::QuitCancel),
+        };
+    }
+
+    // Global quit
+    if modifiers == KeyModifiers::CONTROL
+        && (code == KeyCode::Char('c') || code == KeyCode::Char('q'))
+    {
+        return Some(Message::QuitRequest);
+    }
+
     // Global: Ctrl+K toggles keybindings modal; any key closes it when open
     if modifiers == KeyModifiers::CONTROL && code == KeyCode::Char('k') {
         return Some(Message::ToggleKeybindings);
@@ -154,36 +173,53 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
     match model.screen {
         Unlock => match model.unlock_mode {
             UnlockMode::Login => match (code, modifiers) {
-                (KeyCode::Esc, _) => Some(Message::Quit),
+                (KeyCode::Esc, _) => Some(Message::QuitRequest),
                 (KeyCode::Enter, _) => Some(Message::LoginSubmit),
-                (KeyCode::Tab, _) => Some(Message::UnlockFocusField((model.unlock_active_field + 1) % 2)),
-                (KeyCode::Char(' '), KeyModifiers::NONE) => Some(Message::ToggleRememberMe),
+                (KeyCode::Tab, _) => Some(Message::UnlockFocusField((model.unlock_active_field + 1) % 4)),
+                (KeyCode::Char(' '), KeyModifiers::NONE) if model.unlock_active_field == 3 => Some(Message::ToggleRememberMe),
                 (KeyCode::Backspace, _) => {
-                    if model.unlock_active_field == 0 {
-                        let mut s = model.email_input.clone();
-                        s.pop();
-                        Some(Message::LoginEmailChanged(s))
-                    } else {
-                        let mut pw = model.password_input.clone();
-                        pw.pop();
-                        Some(Message::UnlockAttempt(pw))
+                    match model.unlock_active_field {
+                        0 => {
+                            let mut s = model.server_input.clone();
+                            s.pop();
+                            Some(Message::LoginServerChanged(s))
+                        }
+                        1 => {
+                            let mut s = model.email_input.clone();
+                            s.pop();
+                            Some(Message::LoginEmailChanged(s))
+                        }
+                        _ => {
+                            let mut pw = model.password_input.clone();
+                            pw.pop();
+                            Some(Message::UnlockAttempt(pw))
+                        }
                     }
                 }
                 (KeyCode::Char(c), KeyModifiers::NONE) | (KeyCode::Char(c), KeyModifiers::SHIFT) => {
-                    if model.unlock_active_field == 0 {
-                        let mut s = model.email_input.clone();
-                        s.push(c);
-                        Some(Message::LoginEmailChanged(s))
-                    } else {
-                        let mut pw = model.password_input.clone();
-                        pw.push(c);
-                        Some(Message::UnlockAttempt(pw))
+                    match model.unlock_active_field {
+                        0 => {
+                            let mut s = model.server_input.clone();
+                            s.push(c);
+                            Some(Message::LoginServerChanged(s))
+                        }
+                        1 => {
+                            let mut s = model.email_input.clone();
+                            s.push(c);
+                            Some(Message::LoginEmailChanged(s))
+                        }
+                        2 => {
+                            let mut pw = model.password_input.clone();
+                            pw.push(c);
+                            Some(Message::UnlockAttempt(pw))
+                        }
+                        _ => None, // field 3 = Remember Me, no text input
                     }
                 }
                 _ => None,
             },
             UnlockMode::Unlock => match code {
-                KeyCode::Esc => Some(Message::Quit),
+                KeyCode::Esc => Some(Message::QuitRequest),
                 KeyCode::Enter => Some(Message::UnlockSubmit),
                 KeyCode::Backspace => {
                     let mut pw = model.password_input.clone();
@@ -203,8 +239,19 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
             if model.searching {
                 return match (code, modifiers) {
                     (KeyCode::Esc, _) => Some(Message::SearchClear),
-                    // Enter or Tab: exit search, keep query, focus Items pane
+                    // Enter or Tab: keep query active, move focus to Folders pane
                     (KeyCode::Enter, _) | (KeyCode::Tab, _) => Some(Message::SearchCommit),
+                    // Up/Down navigate the filtered panels while still in search input
+                    (KeyCode::Up, _) => match model.focused_pane {
+                        Pane::Folders => Some(Message::PrevFolder),
+                        Pane::Detail  => Some(Message::DetailScrollUp),
+                        Pane::Items   => Some(Message::PrevItem),
+                    },
+                    (KeyCode::Down, _) => match model.focused_pane {
+                        Pane::Folders => Some(Message::NextFolder),
+                        Pane::Detail  => Some(Message::DetailScrollDown),
+                        Pane::Items   => Some(Message::NextItem),
+                    },
                     (KeyCode::Backspace, _) => {
                         let mut q = model.search_query.clone();
                         q.pop();
@@ -220,7 +267,7 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 };
             }
             match (code, modifiers) {
-                (KeyCode::Char('q'), KeyModifiers::NONE) => Some(Message::Quit),
+                (KeyCode::Char('q'), KeyModifiers::NONE) => Some(Message::QuitRequest),
                 (KeyCode::Char('n'), KeyModifiers::NONE) => Some(Message::OpenCreate),
                 (KeyCode::Char('e'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::OpenEdit),
                 (KeyCode::Char('d'), KeyModifiers::NONE) => model.selected_item_id.clone().map(Message::DeleteItem),
@@ -244,11 +291,13 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 (KeyCode::Char('f'), KeyModifiers::NONE) => Some(Message::ToggleFolderOverlay),
                 (KeyCode::Up, _) => match model.focused_pane {
                     Pane::Folders => Some(Message::PrevFolder),
-                    _ => Some(Message::PrevItem),
+                    Pane::Detail => Some(Message::DetailScrollUp),
+                    Pane::Items => Some(Message::PrevItem),
                 },
                 (KeyCode::Down, _) => match model.focused_pane {
                     Pane::Folders => Some(Message::NextFolder),
-                    _ => Some(Message::NextItem),
+                    Pane::Detail => Some(Message::DetailScrollDown),
+                    Pane::Items => Some(Message::NextItem),
                 },
                 (KeyCode::Tab, _) => Some(Message::FocusPane(next_pane(&model.focused_pane, &model.layout_mode))),
                 (KeyCode::Enter, _) => {
@@ -343,6 +392,37 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                         Some(Message::EditFieldChanged(form.active_field, val))
                     } else { None }
                 }
+                (KeyCode::Up, KeyModifiers::ALT) => {
+                    if let Some(form) = &model.edit_form {
+                        use crate::bw::types::ItemType;
+                        let standard = match form.item.item_type { ItemType::Login => 5, _ => 2 };
+                        if form.active_field >= standard {
+                            Some(Message::MoveCustomFieldUp(form.active_field - standard))
+                        } else { None }
+                    } else { None }
+                }
+                (KeyCode::Down, KeyModifiers::ALT) => {
+                    if let Some(form) = &model.edit_form {
+                        use crate::bw::types::ItemType;
+                        let standard = match form.item.item_type { ItemType::Login => 5, _ => 2 };
+                        if form.active_field >= standard {
+                            Some(Message::MoveCustomFieldDown(form.active_field - standard))
+                        } else { None }
+                    } else { None }
+                }
+                (KeyCode::Char('x'), KeyModifiers::NONE) => {
+                    if let Some(form) = &model.edit_form {
+                        use crate::bw::types::ItemType;
+                        let standard = match form.item.item_type { ItemType::Login => 5, _ => 2 };
+                        if form.active_field >= standard {
+                            Some(Message::RemoveCustomField(form.active_field - standard))
+                        } else {
+                            let mut val = current_field_value(form);
+                            val.push('x');
+                            Some(Message::EditFieldChanged(form.active_field, val))
+                        }
+                    } else { None }
+                }
                 (KeyCode::Char(c), KeyModifiers::NONE) | (KeyCode::Char(c), KeyModifiers::SHIFT) => {
                     if let Some(form) = &model.edit_form {
                         let mut val = current_field_value(form);
@@ -396,6 +476,7 @@ fn dispatch_side_effect(
             });
         }
         Message::LoginSubmit => {
+            let server = model.server_input.clone();
             let email = model.email_input.clone();
             let pw = model.password_input.clone();
             if email.is_empty() || pw.is_empty() { return; }
@@ -403,7 +484,7 @@ fn dispatch_side_effect(
             let mut cfg = config.clone();
             let tx2 = tx.clone();
             tokio::spawn(async move {
-                match client.login(&email, &pw).await {
+                match client.login(&server, &email, &pw).await {
                     Ok(token) => {
                         if remember {
                             cfg.auth.remembered_email = Some(email.clone());
@@ -411,6 +492,11 @@ fn dispatch_side_effect(
                             cfg.auth.remembered_email = None;
                         }
                         cfg.save().ok();
+                        // Sync vault after fresh login — local cache is empty until synced
+                        if let Err(e) = client.sync(&token).await {
+                            let _ = tx2.send(Message::LoginError(format!("sync failed: {e}")));
+                            return;
+                        }
                         let _ = tx2.send(Message::LoginSuccess(token.clone()));
                         match tokio::join!(client.list_items(&token), client.list_folders(&token)) {
                             (Ok(items), Ok(folders)) => { let _ = tx2.send(Message::ItemsLoaded(items, folders)); }

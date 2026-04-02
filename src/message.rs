@@ -9,12 +9,13 @@ pub enum Message {
     UnlockError(String),                 // unlock failed
 
     // Auth (login mode)
-    LoginEmailChanged(String),            // email field keypress
+    LoginServerChanged(String),          // server field keypress
+    LoginEmailChanged(String),           // email field keypress
     ToggleRememberMe,                    // Space toggles the Remember Me checkbox
     LoginSubmit,                         // Enter pressed in login mode
     LoginSuccess(String),                // bw login succeeded — carries session token
     LoginError(String),                  // bw login failed
-    UnlockFocusField(usize),             // Tab switches between email (0) and password (1)
+    UnlockFocusField(usize),             // Tab: 0=server, 1=email, 2=password, 3=remember_me
 
     // Vault data
     ItemsLoaded(Vec<VaultItem>, Vec<Folder>),
@@ -38,6 +39,8 @@ pub enum Message {
 
     // Detail view
     ToggleDetailReveal,                  // 'v' — show/hide password in detail pane
+    DetailScrollDown,                    // Down in detail pane
+    DetailScrollUp,                      // Up in detail pane
 
     // Edit/Create
     OpenCreate,
@@ -73,7 +76,10 @@ pub enum Message {
     // App lifecycle
     Refresh,                             // reload items from bw
     AutoLock,
-    Quit,
+    QuitRequest,                         // show quit confirmation modal
+    QuitConfirm,                         // user confirmed quit
+    QuitCancel,                          // user dismissed quit modal
+    Quit,                                // internal: immediately quit (e.g. auto-lock timeout, legacy)
     ToggleKeybindings,                   // Ctrl+K — show/hide keybindings modal
 }
 
