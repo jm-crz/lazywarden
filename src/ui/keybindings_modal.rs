@@ -52,6 +52,7 @@ pub fn render_keybindings_modal(frame: &mut Frame, model: &Model) {
         row("Backspace",   "Delete last character"),
         row("Ctrl+S",      "Save item"),
         row("Ctrl+A",      "Add custom field"),
+        row("Ctrl+V",      "Reveal / hide field"),
         row("Esc",         "Cancel edit"),
         Line::from(""),
         heading("Search"),

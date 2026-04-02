@@ -313,9 +313,22 @@ fn map_key(model: &Model, code: KeyCode, modifiers: KeyModifiers) -> Option<Mess
                 (KeyCode::Esc, _) => Some(Message::CancelEdit),
                 (KeyCode::Char('s'), KeyModifiers::CONTROL) => Some(Message::SaveItem),
                 (KeyCode::Char('a'), KeyModifiers::CONTROL) => Some(Message::AddCustomField),
+                (KeyCode::Char('v'), KeyModifiers::CONTROL) => {
+                    if let Some(form) = &model.edit_form {
+                        Some(Message::ToggleFieldReveal(form.active_field))
+                    } else { None }
+                }
                 (KeyCode::Tab, _) => {
                     if let Some(form) = &model.edit_form {
-                        Some(Message::EditFieldFocus(form.active_field + 1))
+                        use crate::bw::types::ItemType;
+                        let standard = match form.item.item_type {
+                            ItemType::Login => 5,
+                            _ => 2,
+                        };
+                        let custom = form.item.fields.as_ref().map(|f| f.len()).unwrap_or(0);
+                        let total = standard + custom;
+                        let next = if total == 0 { 0 } else { (form.active_field + 1) % total };
+                        Some(Message::EditFieldFocus(next))
                     } else { None }
                 }
                 (KeyCode::BackTab, _) => {

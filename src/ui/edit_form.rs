@@ -78,7 +78,7 @@ pub fn render_edit_form(frame: &mut Frame, model: &Model, area: Rect) {
 
     lines.push(Line::from(""));
     lines.push(Line::from(vec![
-        Span::styled("Tab next  Shift+Tab prev  Ctrl+S save  Esc cancel  [v] reveal", Style::default().fg(Color::DarkGray)),
+        Span::styled("Tab next  Shift+Tab prev  Ctrl+S save  Esc cancel  Ctrl+V reveal", Style::default().fg(Color::DarkGray)),
     ]));
 
     let para = Paragraph::new(lines).block(block);
